@@ -1,0 +1,14 @@
+node_modules/
+server/data/*.db
+server/data/*.db-*
+server/data/uploads/
+server/backups/
+client/dist/
+.env
+server/.env
+# any other env variants (backups, local overrides) — but keep the safe template
+.env.*
+!.env.example
+*.log
+.DS_Store
+daemon/

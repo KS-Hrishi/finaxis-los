@@ -1,0 +1,116 @@
+// The 39-stage Working Capital loan workflow.
+// wait: 'none' | 'client' | 'bank'  (external waits pause the internal SLA clock)
+// approval: whether a management sign-off is required to leave the stage
+// Kanban column grouping is derived from `phase`.
+
+export const PHASES = [
+  'Intake',
+  'Documentation',
+  'Underwriting',
+  'QC & Approval',
+  'Bank Interaction',
+  'Sanction & Docs',
+  'Disbursement',
+  'Post-Disbursement',
+];
+
+// Kanban lanes (compressed view of phases)
+export const KANBAN_COLUMNS = [
+  { key: 'new', label: 'New Leads', phases: ['Intake'] },
+  { key: 'docs', label: 'Documentation', phases: ['Documentation'] },
+  { key: 'underwriting', label: 'Underwriting', phases: ['Underwriting'] },
+  { key: 'qc', label: 'QC & Approval', phases: ['QC & Approval'] },
+  { key: 'bank', label: 'With Bank', phases: ['Bank Interaction'] },
+  { key: 'sanction', label: 'Sanction & Docs', phases: ['Sanction & Docs'] },
+  { key: 'disbursement', label: 'Disbursement', phases: ['Disbursement'] },
+  { key: 'closed', label: 'Closed / Handover', phases: ['Post-Disbursement'] },
+];
+
+export const STAGES = [
+  { seq: 1,  name: 'Lead Received',                phase: 'Intake',           ownerRole: 'Ops',            slaHours: 4,   wait: 'none',   approval: false },
+  { seq: 2,  name: 'RM Assigned',                  phase: 'Intake',           ownerRole: 'SalesHead',      slaHours: 4,   wait: 'none',   approval: false },
+  { seq: 3,  name: 'Initial Client Discussion',    phase: 'Intake',           ownerRole: 'RM',             slaHours: 16,  wait: 'none',   approval: false },
+  { seq: 4,  name: 'Client Profiling Completed',   phase: 'Intake',           ownerRole: 'RM',             slaHours: 16,  wait: 'none',   approval: false },
+  { seq: 5,  name: 'Eligibility Check',            phase: 'Intake',           ownerRole: 'CreditManager',  slaHours: 8,   wait: 'none',   approval: true  },
+  { seq: 6,  name: 'Documents Requested',          phase: 'Documentation',    ownerRole: 'RM',             slaHours: 24,  wait: 'client', approval: false },
+  { seq: 7,  name: 'Partial Documents Received',   phase: 'Documentation',    ownerRole: 'RM',             slaHours: 48,  wait: 'client', approval: false },
+  { seq: 8,  name: 'Complete Documents Received',  phase: 'Documentation',    ownerRole: 'RM',             slaHours: 24,  wait: 'none',   approval: false },
+  { seq: 9,  name: 'CA Verification Started',      phase: 'Underwriting',     ownerRole: 'CA',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 10, name: 'Financial Analysis',           phase: 'Underwriting',     ownerRole: 'CA',             slaHours: 16,  wait: 'none',   approval: false },
+  { seq: 11, name: 'GST Analysis',                 phase: 'Underwriting',     ownerRole: 'CA',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 12, name: 'Bank Statement Analysis',      phase: 'Underwriting',     ownerRole: 'CA',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 13, name: 'Income Tax Analysis',          phase: 'Underwriting',     ownerRole: 'CA',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 14, name: 'Ratio Analysis',               phase: 'Underwriting',     ownerRole: 'CA',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 15, name: 'CMA Preparation',              phase: 'Underwriting',     ownerRole: 'CA',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 16, name: 'Project Report Preparation',   phase: 'Underwriting',     ownerRole: 'CA',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 17, name: 'Credit Note Drafting',         phase: 'Underwriting',     ownerRole: 'CreditAnalyst',  slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 18, name: 'Internal Quality Check',       phase: 'QC & Approval',    ownerRole: 'CreditManager',  slaHours: 4,   wait: 'none',   approval: true  },
+  { seq: 19, name: 'Proposal Approved Internally', phase: 'QC & Approval',    ownerRole: 'CreditHead',     slaHours: 4,   wait: 'none',   approval: true  },
+  { seq: 20, name: 'Bank Selection',               phase: 'QC & Approval',    ownerRole: 'CreditHead',     slaHours: 4,   wait: 'none',   approval: true  },
+  { seq: 21, name: 'Proposal Submitted to Bank',   phase: 'Bank Interaction', ownerRole: 'Ops',            slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 22, name: 'Bank Query Received',          phase: 'Bank Interaction', ownerRole: 'RM',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 23, name: 'Query Replied',                phase: 'Bank Interaction', ownerRole: 'CA',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 24, name: 'Site Visit Scheduled',         phase: 'Bank Interaction', ownerRole: 'RM',             slaHours: 16,  wait: 'bank',   approval: false },
+  { seq: 25, name: 'Bank Discussion',              phase: 'Bank Interaction', ownerRole: 'RM',             slaHours: 16,  wait: 'bank',   approval: false },
+  { seq: 26, name: 'Credit Committee',             phase: 'Bank Interaction', ownerRole: 'CreditHead',     slaHours: 48,  wait: 'bank',   approval: false },
+  { seq: 27, name: 'Sanction Under Process',       phase: 'Bank Interaction', ownerRole: 'RM',             slaHours: 48,  wait: 'bank',   approval: false },
+  { seq: 28, name: 'Sanction Letter Received',     phase: 'Sanction & Docs',  ownerRole: 'RM',             slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 29, name: 'Sanction Acceptance',          phase: 'Sanction & Docs',  ownerRole: 'RM',             slaHours: 16,  wait: 'client', approval: false },
+  { seq: 30, name: 'Legal Documentation',          phase: 'Sanction & Docs',  ownerRole: 'Legal',          slaHours: 24,  wait: 'none',   approval: false },
+  { seq: 31, name: 'Valuation',                    phase: 'Sanction & Docs',  ownerRole: 'Ops',            slaHours: 24,  wait: 'none',   approval: false },
+  { seq: 32, name: 'Mortgage Creation',            phase: 'Sanction & Docs',  ownerRole: 'Legal',          slaHours: 16,  wait: 'none',   approval: false },
+  { seq: 33, name: 'Documentation Completed',      phase: 'Sanction & Docs',  ownerRole: 'Ops',            slaHours: 8,   wait: 'none',   approval: false },
+  { seq: 34, name: 'Pre-Disbursement Compliance',  phase: 'Disbursement',     ownerRole: 'CreditManager',  slaHours: 8,   wait: 'none',   approval: true  },
+  { seq: 35, name: 'Disbursement Approved',        phase: 'Disbursement',     ownerRole: 'Ops',            slaHours: 24,  wait: 'bank',   approval: false },
+  { seq: 36, name: 'Disbursement Released',        phase: 'Disbursement',     ownerRole: 'Ops',            slaHours: 24,  wait: 'bank',   approval: false },
+  { seq: 37, name: 'Case Closed',                  phase: 'Disbursement',     ownerRole: 'Ops',            slaHours: 4,   wait: 'none',   approval: false },
+  { seq: 38, name: 'Relationship Handover',        phase: 'Post-Disbursement',ownerRole: 'RM',             slaHours: 24,  wait: 'none',   approval: false },
+  { seq: 39, name: 'Post Disbursement Follow-up',  phase: 'Post-Disbursement',ownerRole: 'RelationshipManager', slaHours: 168, wait: 'none', approval: false },
+];
+
+// Per-stage subtask checklists. Every stage has real steps — these are the
+// actual working checklist the owner ticks off before the case can move on.
+export const STAGE_SUBTASKS = {
+  1:  ['Capture client name & contact', 'Record loan requirement & purpose', 'Note lead source', 'Duplicate-lead check (PAN / mobile)', 'Log urgency level'],
+  2:  ['Assign RM by sector / workload', 'Notify RM', 'Set first-contact target', 'Share lead brief with RM'],
+  3:  ['Introductory call / meeting held', 'Understand business model', 'Confirm loan requirement & purpose', 'Explain process, fees & timelines', 'Note existing banking relationship'],
+  4:  ['Capture constitution & vintage', 'Record promoter details & shareholding', 'Capture turnover / EBITDA / net worth', 'Record existing facilities & exposure', 'Note security & collateral available', 'Confirm GST / ITR status'],
+  5:  ['Run commercial + promoter CIBIL', 'Verify GST active', 'Confirm business vintage', 'TOL/TNW quick calc', 'Sector / policy screen', 'Preliminary limit estimate', 'Go / No-Go note'],
+  6:  ['Send constitution-wise document checklist', 'Explain each document to client', 'Agree submission deadline', 'Set follow-up reminder'],
+  7:  ['Log documents received so far', 'Identify what is still missing', 'Chase client for balance', 'Verify legibility / completeness of each'],
+  8:  ['Tick off full checklist', 'Verify all documents legible & signed', 'Confirm financials are audited', 'Handover file to CA'],
+  9:  ['Acknowledge file handover', 'Initial scan for gaps', 'Raise internal queries if data missing', 'Plan underwriting timeline'],
+  10: ['Verify Audited Balance Sheet (3 yrs)', 'Calculate DSCR', 'Current Ratio', 'TOL/TNW', 'EBITDA Margin', 'Working Capital Gap', 'MPBF (Tandon II)', 'Drawing Power', 'Existing Exposure', 'Cash Flow Analysis'],
+  11: ['12-month turnover trend', 'GSTR-1 vs GSTR-3B reconciliation', 'GST vs bank credits vs sales', 'Seasonality check', 'Cancellation / suspension flags'],
+  12: ['Pull 12 months, all accounts', 'Average bank balance', 'Credit summations vs declared sales', 'Cheque returns / ECS bounces', 'Existing EMI outflow', 'Peak / lowest utilization'],
+  13: ['Verify ITR & computation (3 yrs)', 'Reconcile ITR vs audited P&L', 'Check for scrutiny / demand'],
+  14: ['Current Ratio', 'TOL/TNW', 'DSCR', 'EBITDA Margin', 'Interest Coverage', 'Ratio reasonableness note'],
+  15: ['Form I–VI', 'Past 2 yrs actual + estimate + projections', 'MPBF computation', 'Fund flow', 'Ratio annexure', 'Assumptions note'],
+  16: ['Business & promoter background', 'Industry outlook', 'Projected financials', 'Fund requirement justification', 'SWOT / risk section'],
+  17: ['Executive summary', 'Facility structure', 'Security / collateral', 'Financial highlights', 'Risk & mitigants', 'Recommendation & pricing ask'],
+  18: ['Numbers tie to source docs', 'CMA arithmetic check', 'Ratio reasonableness', 'Document completeness', 'Bank-fit check', 'Formatting & sign-off'],
+  19: ['Credit Head review', 'Confirm risk grade', 'Approve proposed structure & pricing', 'Authorise bank submission'],
+  20: ['Match case to bank appetite (sector / ticket / policy)', 'Compare pricing & TAT', 'Check existing banker conflict', 'Confirm bank choice with client'],
+  21: ['Compile submission set', 'Submit to bank / upload on portal', 'Obtain acknowledgement & reference no.', 'Record bank RM contact', 'Diarise follow-up'],
+  22: ['Log the query verbatim', 'Classify (document / financial / legal)', 'Assign owner & due date', 'Acknowledge to bank'],
+  23: ['Prepare reply & supporting docs', 'Internal review of response', 'Send reply to bank', 'Confirm bank received & closed the query'],
+  24: ['Agree date with bank & client', 'Brief client on what to expect', 'Ensure premises & stock ready', 'Accompany bank official', 'Record visit outcome'],
+  25: ['Prepare discussion note', 'Attend meeting with bank credit team', 'Address open observations', 'Record commitments & next steps'],
+  26: ['Confirm committee date', 'Ensure all papers with the bank', 'Track committee outcome', 'Record decision & conditions'],
+  27: ['Follow up on sanction progress (2-day cadence)', 'Resolve any last-mile queries', 'Confirm expected sanction date', 'Keep client updated'],
+  28: ['Collect sanction letter', 'Verify limit / ROI / tenor vs proposal', 'List all sanction conditions', 'Share with client & explain terms'],
+  29: ['Client reviews terms', 'Negotiate deviations if required', 'Obtain signed acceptance', 'Return accepted copy to bank'],
+  30: ['Obtain title documents', 'Legal opinion / title search report', 'Vet loan & security documents', 'Arrange execution & stamping'],
+  31: ['Appoint empanelled valuer', 'Coordinate site inspection', 'Collect valuation report', 'Verify value vs proposed security'],
+  32: ['Execute mortgage (equitable / registered)', 'File CERSAI registration', 'File ROC charge (if company)', 'Collect charge confirmation'],
+  33: ['All documents executed & vetted', 'Charge filings confirmed', 'Insurance assigned to bank', 'Documentation checklist signed off'],
+  34: ['All sanction conditions met', 'Documents executed & vetted', 'CERSAI / ROC charge filed', 'Insurance in place', 'Margin / own-contribution verified', 'Disbursement checklist signed'],
+  35: ['Submit disbursement request', 'Bank compliance sign-off', 'Confirm disbursement approval', 'Agree release date'],
+  36: ['Limit set up / funds released', 'Confirm credit in client account', 'Collect disbursement advice', 'Record disbursed amount & date'],
+  37: ['Confirm utilisation of limit', 'Raise & record professional fee invoice', 'Archive complete case file', 'Capture learnings'],
+  38: ['Introduce Relationship Manager to client', 'Handover file & key terms', 'Explain ongoing compliance', 'Set review / renewal reminders'],
+  39: ['Confirm smooth limit operation', 'Check conduct & utilisation', 'Collect stock / book-debt statements', 'Diarise renewal (90/60/30 days)', 'Explore cross-sell'],
+};
+
+export const stageBySeq = Object.fromEntries(STAGES.map((s) => [s.seq, s]));
+export const MAX_SEQ = STAGES.length;

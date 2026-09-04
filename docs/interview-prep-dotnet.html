@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>FinAxis LOS — Interview Prep (ASP.NET Core Edition)</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm; }
+  * { box-sizing: border-box; }
+  :root {
+    --navy: #0d1b2a; --blue: #0b5cad; --purple:#512bd4; --green: #12a150;
+    --ink: #1a2632; --muted: #4a5765; --faint: #737f8c;
+    --line: #d9e1ea; --wash: #f4f7fb; --wash2: #eef4fb; --dotnet:#f3eefe;
+  }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; color: var(--ink); font-family: "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif; font-size: 10.3px; line-height: 1.48; }
+  .doc { max-width: 790px; margin: 0 auto; padding: 4px 2px 18px; }
+
+  header.mast { display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 2.5px solid var(--purple); padding-bottom: 9px; }
+  .brand { font-size: 18px; font-weight: 800; color: var(--navy); }
+  .brand .ax { color: var(--green); }
+  .brand .r { font-size: 8px; vertical-align: super; opacity: .7; }
+  .brand .sub { display: block; font-size: 7.5px; letter-spacing: .18em; text-transform: uppercase; color: var(--faint); font-weight: 600; margin-top: 1px; }
+  .mast .title { text-align: right; }
+  .mast .title h1 { margin: 0; font-size: 14px; color: var(--navy); }
+  .mast .title .badge { display:inline-block; margin-top:3px; font-size:8.5px; font-weight:700; color:#fff; background:var(--purple); padding:2px 8px; border-radius:5px; letter-spacing:.03em; }
+
+  .note { background: var(--dotnet); border: 1px solid #d9ccf7; border-left: 3px solid var(--purple); border-radius: 7px; padding: 9px 12px; margin: 11px 0 2px; font-size: 10px; color: #3a2f55; }
+  .note b { color: #2a1f45; }
+
+  section { margin-top: 13px; }
+  h2.cat { font-size: 11.5px; color: var(--navy); margin: 0 0 8px; padding-bottom: 3px; border-bottom: 1.5px solid var(--line); display: flex; align-items: center; gap: 7px; break-after: avoid; }
+  h2.cat .n { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 5px; background: var(--purple); color: #fff; font-size: 9.5px; font-weight: 700; flex: none; }
+  h2.cat .tag { margin-left: auto; font-size: 8px; font-weight: 700; color: var(--purple); text-transform: uppercase; letter-spacing: .05em; }
+
+  table.map { width: 100%; border-collapse: collapse; font-size: 9.4px; margin-top: 2px; }
+  table.map th { text-align: left; background: var(--navy); color: #fff; padding: 4px 7px; font-size: 8.6px; text-transform: uppercase; letter-spacing: .04em; }
+  table.map td { padding: 3px 7px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.map tr:nth-child(even) td { background: var(--wash); }
+  table.map .a { color: var(--muted); }
+  table.map .b { color: var(--purple); font-weight: 600; }
+  code { font-family: "Cascadia Code", Consolas, monospace; font-size: 9.2px; background: #eef1f5; padding: 0 3px; border-radius: 3px; color: #2a3a4a; }
+
+  .qa { margin: 0 0 8px; padding-left: 11px; border-left: 2px solid var(--dotnet); break-inside: avoid; }
+  .q { font-weight: 700; color: var(--navy); }
+  .q::before { content: "Q "; color: var(--purple); font-weight: 800; }
+  .a { margin: 2px 0 0; color: var(--muted); }
+  .a::before { content: "→ "; color: var(--green); font-weight: 700; }
+  .a b { color: var(--ink); }
+
+  .meta { margin-top: 15px; background: var(--navy); color: #eaf1f8; border-radius: 8px; padding: 11px 13px; break-inside: avoid; }
+  .meta h3 { margin: 0 0 5px; font-size: 10.5px; color: #fff; }
+  .meta p { margin: 0; font-size: 9.6px; line-height: 1.55; color: #c6d4e2; }
+  .meta .em { color: #b79dff; font-style: italic; }
+  footer { margin-top: 12px; text-align: center; font-size: 8px; color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="doc">
+  <header class="mast">
+    <div class="brand">Fin<span class="ax">Axis</span><span class="r">&reg;</span><span class="sub">Wealth &amp; Finance</span></div>
+    <div class="title"><h1>Interview Prep &mdash; WC Loan Origination System</h1><span class="badge">ASP.NET Core Edition</span></div>
+  </header>
+
+  <div class="note">
+    <b>How to present this:</b> the app was implemented in Node/Express + React, but the architecture is
+    <b>stack-agnostic</b>. The strongest, honest pitch is: <i>&ldquo;I built it in Node; the design maps cleanly to
+    ASP.NET Core &mdash; here&rsquo;s how.&rdquo;</i> That shows you understand principles, not syntax. Bonus: several pieces
+    I hand-rolled are <b>built-in features in .NET</b> (rate limiting, Windows Service, background workers, JWT, DI).
+  </div>
+
+  <section>
+    <h2 class="cat"><span class="n">0</span> Stack Mapping <span class="tag">the cheat sheet</span></h2>
+    <table class="map">
+      <tr><th style="width:23%">Concern</th><th style="width:34%">This project (Node/React)</th><th>ASP.NET Core equivalent</th></tr>
+      <tr><td>Web framework</td><td class="a">Express 4</td><td class="b">ASP.NET Core Web API + Kestrel</td></tr>
+      <tr><td>Language</td><td class="a">TypeScript</td><td class="b">C#</td></tr>
+      <tr><td>DB access</td><td class="a">node:sqlite, raw SQL + prepared stmts</td><td class="b">EF Core (ORM) or Dapper (raw SQL)</td></tr>
+      <tr><td>DB provider</td><td class="a">node:sqlite (built-in)</td><td class="b">Microsoft.Data.Sqlite (same file DB)</td></tr>
+      <tr><td>Migrations</td><td class="a">idempotent addColumn() on boot</td><td class="b">EF Core Migrations, Database.Migrate() on startup</td></tr>
+      <tr><td>Password hashing</td><td class="a">crypto.scrypt</td><td class="b">Identity PasswordHasher&lt;T&gt; (PBKDF2)</td></tr>
+      <tr><td>Tokens</td><td class="a">custom HMAC token (~40 lines)</td><td class="b">JWT Bearer authentication middleware</td></tr>
+      <tr><td>Authorization / RBAC</td><td class="a">roles CSV + manual checks</td><td class="b">Policy-based authorization (claims + handlers)</td></tr>
+      <tr><td>Config</td><td class="a">.env / process.loadEnvFile</td><td class="b">appsettings.json + IOptions&lt;T&gt; + env vars</td></tr>
+      <tr><td>Background jobs</td><td class="a">setInterval every 10 min</td><td class="b">BackgroundService / IHostedService + PeriodicTimer</td></tr>
+      <tr><td>Rate limiting</td><td class="a">custom in-memory lockout</td><td class="b">Built-in Rate Limiting middleware (.NET 7+)</td></tr>
+      <tr><td>Email</td><td class="a">nodemailer + Microsoft Graph</td><td class="b">Microsoft.Graph SDK / MailKit</td></tr>
+      <tr><td>File uploads</td><td class="a">multer</td><td class="b">IFormFile multipart model binding</td></tr>
+      <tr><td>Input allowlist</td><td class="a">field allowlist on PATCH</td><td class="b">DTOs (prevents over-posting) + FluentValidation</td></tr>
+      <tr><td>Dependency injection</td><td class="a">manual module imports</td><td class="b">Built-in DI container (services.AddScoped/…)</td></tr>
+      <tr><td>Windows service</td><td class="a">node-windows</td><td class="b">Host.UseWindowsService() (native)</td></tr>
+      <tr><td>Front-end</td><td class="a">React 18 + Vite</td><td class="b">React SPA + Web API, or Blazor (Server/WASM)</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">1</span> Architecture &amp; .NET Choices</h2>
+    <div class="qa"><div class="q">Why SQLite in production instead of SQL Server?</div>
+      <p class="a">&lt;10 cases/month, single machine, on-prem &mdash; a DB server is overhead this size doesn&rsquo;t need.
+      With <code>Microsoft.Data.Sqlite</code> it&rsquo;s a first-class, cross-platform provider (NuGet, no native setup). The whole
+      system is essentially <b>an app + one .db file</b>. Upgrade path to SQL Server is a provider swap in EF Core.</p></div>
+    <div class="qa"><div class="q">EF Core or Dapper &mdash; and why?</div>
+      <p class="a">I&rsquo;d weigh both: <b>Dapper</b> for raw-SQL control and speed (close to what I did in Node), or
+      <b>EF Core</b> for LINQ productivity + first-class Migrations. For this app I&rsquo;d lean <b>EF Core</b> &mdash; the
+      migrations tooling and change-tracking pay off, and SQLite is fully supported. Knowing when each fits is the point.</p></div>
+    <div class="qa"><div class="q">How would migrations work?</div>
+      <p class="a"><b>EF Core Migrations</b> (<code>dotnet ef migrations add</code>), applied on startup with
+      <code>db.Database.Migrate()</code> &mdash; safer and more auditable than my hand-rolled idempotent boot migrations in Node.</p></div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">2</span> Security in ASP.NET Core <span class="tag">likely &mdash; it&rsquo;s financial</span></h2>
+    <div class="qa"><div class="q">Walk me through your auth.</div>
+      <p class="a"><b>ASP.NET Core Identity</b> for the user store, passwords hashed with the built-in
+      <code>PasswordHasher</code> (PBKDF2). Login issues a <b>JWT</b>; the <code>JwtBearer</code> middleware validates it on every
+      request; endpoints are protected with <code>[Authorize]</code>.</p></div>
+    <div class="qa"><div class="q">Multi-role users &mdash; how does authorization work?</div>
+      <p class="a"><b>Policy-based authorization.</b> Roles are claims; stage-advance is a policy backed by an
+      <code>AuthorizationHandler</code> that checks the user&rsquo;s roles against the stage&rsquo;s owner role or a supervisor role.
+      One person legitimately holds several roles &mdash; policies evaluate the whole claim set, never a single role.</p></div>
+    <div class="qa"><div class="q">How do you stop brute-force?</div>
+      <p class="a">.NET 7+ ships a <b>Rate Limiting middleware</b> &mdash; a partitioned limiter keyed by account + IP
+      (sliding window / token bucket), returning <code>429</code>. Plus Identity&rsquo;s built-in <b>lockout</b> after N failed attempts.</p></div>
+    <div class="qa"><div class="q">How do you prevent over-posting / mass-assignment?</div>
+      <p class="a">Bind to a <b>dedicated DTO</b> that only exposes editable fields &mdash; the model binder never sees workflow
+      fields like <code>CurrentStageSeq</code> or <code>Outcome</code>. Same security boundary as my field allowlist, but framework-idiomatic.
+      Validation via DataAnnotations or FluentValidation.</p></div>
+    <div class="qa"><div class="q">Securing file uploads?</div>
+      <p class="a"><code>IFormFile</code> for multipart binding; store under generated GUID names, content-type whitelisted,
+      served only through an authorized controller action returning a <code>FileStreamResult</code> &mdash; never static.</p></div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">3</span> Background Processing &amp; Hosting <span class="tag">.NET shines here</span></h2>
+    <div class="qa"><div class="q">How does the automation / escalation engine run?</div>
+      <p class="a">A <b><code>BackgroundService</code> (IHostedService)</b> with a <code>PeriodicTimer</code> ticking every 10 min &mdash; the
+      idiomatic .NET hosted worker, running in-process with the API. Alerts de-duplicated by key + cooldown. No external
+      queue at this scale; if it grew I&rsquo;d move to <b>Hangfire</b> or <b>Quartz.NET</b>.</p></div>
+    <div class="qa"><div class="q">How is it deployed / kept running 24/7?</div>
+      <p class="a"><code>dotnet publish</code> to a self-contained build, hosted by <b>Kestrel</b>, run as a Windows Service via
+      <b><code>Host.UseWindowsService()</code></b> &mdash; native, no third-party wrapper. Config from appsettings + environment.</p></div>
+    <div class="qa"><div class="q">Config &amp; secrets?</div>
+      <p class="a"><b>appsettings.json + <code>IConfiguration</code></b>, secrets via user-secrets / environment variables,
+      surfaced strongly-typed through the <b>Options pattern</b> (<code>IOptions&lt;T&gt;</code>).</p></div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">4</span> Front-end</h2>
+    <div class="qa"><div class="q">React SPA or Blazor?</div>
+      <p class="a">This uses a <b>React SPA against an ASP.NET Core Web API</b> &mdash; a standard, well-supported combo.
+      The all-.NET alternative is <b>Blazor</b> (Server for low-latency internal apps, WASM for offline). I&rsquo;d choose by
+      interactivity needs and team skills; for a small internal tool, Blazor Server is compelling (no separate JS build).</p></div>
+    <div class="qa"><div class="q">A .NET-specific pitfall you&rsquo;d watch for?</div>
+      <p class="a"><b>async all the way</b> (never <code>.Result</code>/<code>.Wait()</code> &mdash; deadlocks), correct <b>DI lifetimes</b>
+      (scoped <code>DbContext</code>, never captured by a singleton), and disposing connections via <code>using</code>.</p></div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">5</span> Domain Logic <span class="tag">stack-agnostic &mdash; your depth</span></h2>
+    <div class="qa"><div class="q">Traffic-lights &mdash; computed or stored?</div>
+      <p class="a"><b>Computed, never stored</b> &mdash; a pure C# method <code>ComputeLight(caseRow, now)</code>. They depend on
+      current time vs SLA deadline, so storing means stale data or a recompute job. Precedence: approval &gt; critical &gt;
+      delayed &gt; due-today &gt; waiting &gt; on-time; external waits pause the internal SLA clock.</p></div>
+    <div class="qa"><div class="q">CMA generation &mdash; how do you avoid inventing numbers?</div>
+      <p class="a">Every figure derived from stored multi-year financials via the Tandon framework
+      (WC gap = TCA &minus; OCL; MPBF = 0.75 &times; gap). No data &rarr; the section renders empty on purpose &mdash;
+      <b>an official document with invented numbers is worse than an empty one.</b></p></div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">6</span> Trade-offs &amp; Scaling <span class="tag">maturity check</span></h2>
+    <div class="qa"><div class="q">This won&rsquo;t scale to 10,000 users. Defend that.</div>
+      <p class="a">It&rsquo;s not meant to &mdash; right-sizing is engineering maturity. I deliberately skipped pagination at
+      &lt;10 cases/month. In .NET the upgrade path is clean: SQLite &rarr; SQL Server (EF provider swap),
+      BackgroundService &rarr; Hangfire, add output caching + pagination, scale out behind a load balancer.</p></div>
+  </section>
+
+  <div class="meta">
+    <h3>The meta-answer (memorise this)</h3>
+    <p><span class="em">&ldquo;I built it in Node/React, but the design is deliberately simple and stack-agnostic. In
+    ASP.NET Core it maps directly &mdash; EF Core + SQLite, Identity + JWT, policy-based auth, a BackgroundService for
+    automation, and it runs as a native Windows Service. Every choice was a considered trade-off, and I know the .NET
+    idiom and the upgrade path for each.&rdquo;</span></p>
+  </div>
+
+  <footer>FinAxis Wealth &amp; Finance &mdash; Working Capital LOS &middot; ASP.NET Core interview reference</footer>
+</div>
+</body>
+</html>

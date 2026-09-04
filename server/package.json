@@ -1,0 +1,25 @@
+{
+  "name": "wc-loan-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "seed": "node src/seed.js",
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "backup": "node src/scripts/backup.js",
+    "set-user": "node src/scripts/set-user.js",
+    "set-partner-user": "node src/scripts/set-partner-user.js",
+    "service:install": "node src/scripts/service-install.js",
+    "service:uninstall": "node src/scripts/service-uninstall.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "multer": "^2.2.0",
+    "node-windows": "^1.0.0-beta.8",
+    "nodemailer": "^9.0.3",
+    "pdfjs-dist": "^4.10.38"
+  }
+}

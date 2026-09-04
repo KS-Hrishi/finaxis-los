@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>FinAxis LOS — Interview Prep</title>
+<style>
+  @page { size: A4; margin: 15mm 14mm; }
+  * { box-sizing: border-box; }
+  :root {
+    --navy: #0d1b2a; --blue: #0b5cad; --green: #12a150;
+    --ink: #1a2632; --muted: #4a5765; --faint: #737f8c;
+    --line: #d9e1ea; --wash: #f4f7fb; --wash2: #eef4fb;
+  }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body {
+    margin: 0; color: var(--ink);
+    font-family: "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif;
+    font-size: 10.6px; line-height: 1.5;
+  }
+  .doc { max-width: 780px; margin: 0 auto; padding: 4px 2px 20px; }
+
+  /* header */
+  header.mast {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    border-bottom: 2.5px solid var(--blue); padding-bottom: 10px; margin-bottom: 4px;
+  }
+  .brand { font-size: 19px; font-weight: 800; color: var(--navy); letter-spacing: -.01em; }
+  .brand .ax { color: var(--green); }
+  .brand .r { font-size: 9px; vertical-align: super; opacity: .7; }
+  .brand .sub { display: block; font-size: 8px; letter-spacing: .18em; text-transform: uppercase; color: var(--faint); font-weight: 600; margin-top: 1px; }
+  .mast .title { text-align: right; }
+  .mast .title h1 { margin: 0; font-size: 15px; color: var(--navy); }
+  .mast .title p { margin: 2px 0 0; font-size: 9.5px; color: var(--muted); }
+
+  .lede {
+    background: var(--wash2); border: 1px solid var(--line); border-left: 3px solid var(--green);
+    border-radius: 7px; padding: 9px 12px; margin: 12px 0 4px; font-size: 10.2px; color: var(--muted);
+  }
+  .lede b { color: var(--ink); }
+
+  section { margin-top: 16px; break-inside: auto; }
+  h2.cat {
+    font-size: 12px; color: var(--navy); margin: 0 0 9px; padding-bottom: 4px;
+    border-bottom: 1.5px solid var(--line); display: flex; align-items: center; gap: 8px;
+    break-after: avoid;
+  }
+  h2.cat .n {
+    display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px;
+    background: var(--blue); color: #fff; font-size: 10px; font-weight: 700; flex: none;
+  }
+  h2.cat .tag { margin-left: auto; font-size: 8.5px; font-weight: 600; color: var(--green); text-transform: uppercase; letter-spacing: .05em; }
+
+  .qa { margin: 0 0 9px; padding-left: 12px; border-left: 2px solid var(--wash2); break-inside: avoid; }
+  .q { font-weight: 700; color: var(--navy); }
+  .q::before { content: "Q "; color: var(--blue); font-weight: 800; }
+  .a { margin: 2px 0 0; color: var(--muted); }
+  .a::before { content: "→ "; color: var(--green); font-weight: 700; }
+  .a b { color: var(--ink); }
+  .qlist { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+  .qlist li { margin-bottom: 3px; }
+  .qlist li b { color: var(--navy); }
+
+  .meta {
+    margin-top: 18px; background: var(--navy); color: #eaf1f8; border-radius: 8px; padding: 12px 14px;
+    break-inside: avoid;
+  }
+  .meta h3 { margin: 0 0 5px; font-size: 11px; color: #fff; }
+  .meta p { margin: 0; font-size: 10px; line-height: 1.55; color: #c6d4e2; }
+  .meta .em { color: #7fd6a3; font-style: italic; }
+
+  footer { margin-top: 14px; text-align: center; font-size: 8.5px; color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="doc">
+
+  <header class="mast">
+    <div class="brand">Fin<span class="ax">Axis</span><span class="r">&reg;</span>
+      <span class="sub">Wealth &amp; Finance</span>
+    </div>
+    <div class="title">
+      <h1>Interview Prep &mdash; WC Loan Origination System</h1>
+      <p>Project-based Q&amp;A &middot; talking points grounded in real decisions</p>
+    </div>
+  </header>
+
+  <div class="lede">
+    <b>Why this project interviews well:</b> almost every technical choice was <b>deliberate and defensible</b>.
+    Interviewers reward &ldquo;why did you do X?&rdquo; &mdash; here every answer is a considered trade-off, not a default.
+  </div>
+
+  <section>
+    <h2 class="cat"><span class="n">1</span> Project Walkthrough <span class="tag">the opener</span></h2>
+    <div class="qa">
+      <div class="q">Walk me through this project in 2 minutes.</div>
+      <p class="a">Internal <b>Loan Origination System</b> for a financial consultancy that prepares Working Capital
+      proposals for banks. Tracks each case through a <b>39-stage workflow</b> with SLA traffic-lights, multi-role
+      RBAC, automation/escalation, and generates bank-ready CMA / Credit Note documents. Built for the scale it
+      actually needs &mdash; <b>&lt;20 users, &lt;10 cases/month, on-prem</b> &mdash; so optimised for simplicity and
+      zero-maintenance, not web-scale.</p>
+    </div>
+    <div class="qa">
+      <div class="q">Who are the users and what problem does it solve?</div>
+      <p class="a">Manual Excel/email tracking &rarr; missed SLAs, no ownership, no audit. This centralises the
+      pipeline with clear role-based ownership and automated escalation.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">2</span> Architecture &amp; Tech Choices <span class="tag">strongest area</span></h2>
+    <div class="qa">
+      <div class="q">Why SQLite in production instead of Postgres/MySQL?</div>
+      <p class="a">&lt;10 cases/month, single machine, on-prem &mdash; a DB server is operational overhead this size
+      doesn&rsquo;t need. The whole system is <b>a folder + one app.db file</b>: copy folder, npm install, npm start.
+      No compiler, no DB server, no Docker.</p>
+    </div>
+    <div class="qa">
+      <div class="q">Why node:sqlite (built-in) over better-sqlite3?</div>
+      <p class="a">Avoids a native C++ compile, so <b>npm install &ldquo;just works&rdquo; on Windows</b> with no build tools.</p>
+    </div>
+    <div class="qa">
+      <div class="q">Why scrypt over bcrypt, and HMAC tokens over the jsonwebtoken library?</div>
+      <p class="a">Both live in Node&rsquo;s crypto &mdash; no native builds, no dependency. HMAC-signed tokens are ~40 lines.
+      <b>Total: 9 runtime dependencies.</b> Fewer deps = smaller attack surface and nothing to break on install.</p>
+    </div>
+    <div class="qa">
+      <div class="q">Why raw SQL + prepared statements over an ORM (Prisma)?</div>
+      <p class="a">Full control, no migration tooling, no query-generation surprises. Migrations are idempotent
+      addColumn() calls that run on boot.</p>
+    </div>
+    <div class="qa">
+      <div class="q">What&rsquo;s the cost of all this minimalism &mdash; when does it break down?</div>
+      <p class="a">Honest answer, don&rsquo;t dodge it: single-writer DB, single machine, no horizontal scale. Fine at this
+      volume; the upgrade path is known (see section 7). <b>Right-sizing is the point, not a limitation.</b></p>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">3</span> Database &amp; Data Modeling</h2>
+    <ul class="qlist">
+      <li><b>Explain a one-to-many you designed.</b> documents (checklist item) &rarr; document_files (many uploads each). Legacy single-file columns migrated in on boot with no data loss.</li>
+      <li><b>Migrations with no migration tool?</b> Idempotent addColumn() runs every boot; <b>never drops data</b> (production is live).</li>
+      <li><b>SQLite is single-writer &mdash; a problem?</b> At &lt;10 cases/month, no. WAL mode handles concurrent reads + one writer.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">4</span> Security <span class="tag">likely &mdash; it&rsquo;s financial</span></h2>
+    <div class="qa">
+      <div class="q">Walk me through your auth flow.</div>
+      <p class="a">scrypt-hashed passwords, HMAC-signed stateless tokens, a requireAuth middleware on the API.</p>
+    </div>
+    <div class="qa">
+      <div class="q">Multi-role users &mdash; how does authorization work?</div>
+      <p class="a">users.roles is a CSV; <b>every check uses the whole role set, never the single display role.</b> One
+      person (the CEO) legitimately holds 6 roles. Stage-advance needs the stage&rsquo;s owner role or a supervisor role.</p>
+    </div>
+    <div class="qa">
+      <div class="q">How do you prevent brute-force / account takeover?</div>
+      <p class="a">Login rate-limiting + per-account lockout (5 tries &rarr; 15 min), all .env-tunable without a code change.</p>
+    </div>
+    <div class="qa">
+      <div class="q">Why a field allowlist on the PATCH endpoint?</div>
+      <p class="a">It&rsquo;s a <b>security boundary</b> &mdash; stops workflow fields (current_stage_seq, outcome) being mutated
+      through the generic edit API. Related rule: <b>hiding a nav item is not a permission &mdash; guard the route AND the API.</b></p>
+    </div>
+    <div class="qa">
+      <div class="q">How are file uploads secured? / You exposed it to the internet &mdash; how?</div>
+      <p class="a">Uploads: generated UUID names, MIME-whitelisted, served only via an authenticated endpoint (never
+      statically). Exposure: Tailscale private tunnel first, then Funnel for public with the rate-limiter as a
+      prerequisite, and Cloudflare Access as the planned auth-gate upgrade &mdash; layered, defence-in-depth thinking.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">5</span> Domain Logic <span class="tag">shows depth</span></h2>
+    <div class="qa">
+      <div class="q">Traffic-lights &mdash; computed or stored? Why?</div>
+      <p class="a"><b>Computed, never stored.</b> They depend on current time vs SLA deadline &mdash; storing would mean
+      stale data or a recompute cron. Pure function computeLight(caseRow, now). Precedence: approval &gt; critical &gt;
+      delayed &gt; due-today &gt; waiting &gt; on-time. External waits (client/bank) <b>pause</b> the internal SLA clock.</p>
+    </div>
+    <div class="qa">
+      <div class="q">How does the automation / escalation engine work?</div>
+      <p class="a">In-process setInterval every 10 min &mdash; no Redis/Bull/cron, nothing external. Alerts de-duplicated
+      by dedupe_key + cooldown so the loop never spams. Escalation ladder L1&rarr;L2&rarr;L3, walks up to Admin if no one
+      holds the target role.</p>
+    </div>
+    <div class="qa">
+      <div class="q">CMA generation &mdash; how do you avoid inventing numbers?</div>
+      <p class="a">Every figure derived from stored multi-year financials via the Tandon framework
+      (WC gap = TCA &minus; OCL; MPBF = 0.75 &times; gap). If years aren&rsquo;t entered, sections render empty on purpose &mdash;
+      <b>&ldquo;an official document with invented numbers is worse than an empty one.&rdquo;</b></p>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">6</span> Frontend</h2>
+    <ul class="qlist">
+      <li><b>No Redux/Zustand &mdash; how is state managed?</b> React Context + a thin fetch wrapper; the app is small enough that a state library is overhead.</li>
+      <li><b>A React bug specific to your stack?</b> <b>SQLite returns 0/1, not booleans</b> &mdash; {flag &amp;&amp; &lt;X/&gt;} renders a literal &ldquo;0&rdquo;. Coerce with {!!flag &amp;&amp; ...}. Shipped once as a visible bug.</li>
+      <li><b>How did you do mobile/responsive?</b> Sidebar &rarr; slide-in drawer. Trap: a flex/grid child won&rsquo;t shrink below its content without min-width: 0 &mdash; wide tables overflowed the page until fixed.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">7</span> Trade-offs &amp; Scaling <span class="tag">maturity check</span></h2>
+    <div class="qa">
+      <div class="q">This won&rsquo;t scale to 10,000 users. Defend that.</div>
+      <p class="a">It&rsquo;s not meant to. Right-sizing is engineering maturity. I <b>deliberately skipped</b> server-side
+      pagination because at &lt;10 cases/month it&rsquo;s premature, and documented to revisit only past thousands.
+      Over-engineering for imaginary scale is itself a cost.</p>
+    </div>
+    <div class="qa">
+      <div class="q">If FinAxis grew 100x, what changes first?</div>
+      <p class="a">SQLite &rarr; Postgres, setInterval &rarr; a real job queue, add pagination, move off the single machine.
+      Know the migration path <b>without</b> having pre-built it.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="cat"><span class="n">8</span> Behavioral / Decision-making</h2>
+    <ul class="qlist">
+      <li><b>Hardest bug?</b> A backtick inside the SCHEMA template literal silently terminated the JS string and broke the server &mdash; subtle, no obvious error.</li>
+      <li><b>A decision you&rsquo;d redo?</b> Add the field-level audit trail from day one &mdash; only stage moves are logged today.</li>
+      <li><b>How would you add feature X?</b> Walk the layers: schema (addColumn) &rarr; API route + permission check + field allowlist &rarr; UI &rarr; automation hook if needed.</li>
+    </ul>
+  </section>
+
+  <div class="meta">
+    <h3>The meta-answer that ties it all together (memorise this)</h3>
+    <p><span class="em">&ldquo;The theme of this project is deliberate simplicity. I made choices to minimise dependencies
+    and operational cost because the real requirement was zero-maintenance for a small team, not scale. Every
+    &lsquo;why didn&rsquo;t you use X&rsquo; has an intentional answer &mdash; and I know the trade-offs and the upgrade path.&rdquo;</span></p>
+  </div>
+
+  <footer>FinAxis Wealth &amp; Finance &mdash; Working Capital LOS &middot; interview preparation reference</footer>
+</div>
+</body>
+</html>
