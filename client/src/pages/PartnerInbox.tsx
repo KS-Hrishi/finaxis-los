@@ -253,7 +253,7 @@ function ManagePartnerModal({ partner, onClose }: { partner: any; onClose: () =>
                       <button className="btn btn-sm" onClick={() => toggle(u)}>{u.active ? 'Disable' : 'Enable'}</button>
                     </td>
                   </tr>
-                ))}
+                ))} 
               </tbody>
             </table>
           )}

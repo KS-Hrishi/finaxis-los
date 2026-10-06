@@ -42,7 +42,7 @@ export default function PartnerPortal() {
     catch (e: any) { error(e.message || 'Could not build the ZIP'); }
     finally { setZipping(false); }
   };
-  const downloadCaseZip = async (caseId: number, code: string) => {
+  const downloadCaseZip = async (caseId: number, code: string) => { 
     setZippingCase(caseId);
     try { await downloadFile(`/partner/cases/${caseId}/documents.zip`, `${(code || 'case').replace(/\W+/g, '-')}-documents.zip`); }
     catch (e: any) { error(e.message || 'Could not build the ZIP'); }
@@ -104,7 +104,7 @@ export default function PartnerPortal() {
   );
 
   // DSA gate: until the firm has accepted the current Data Sharing Agreement, this is
-  // the ONLY thing a partner sees (the data APIs also refuse until then).
+  // the ONLY thing a partner sees (the data APIs also refuse until then).     
   if (agreement && !agreement.accepted) {
     return (
       <div className="partner-portal">
