@@ -308,6 +308,54 @@ CREATE TABLE IF NOT EXISTS partner_agreements (
   accepted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_partner_agreements ON partner_agreements(partner_id, version);
+
+-- Auto-sort document intake: files staged on disk (UUID name in uploads/) while the user
+-- reviews the suggested document type, before being committed into documents/document_files.
+-- A row is deleted when its file is filed (moved to a document) or the batch is cancelled.
+CREATE TABLE IF NOT EXISTS document_staging (
+  id INTEGER PRIMARY KEY,
+  batch_id TEXT NOT NULL,
+  case_id INTEGER NOT NULL REFERENCES cases(id),
+  file_name TEXT NOT NULL,          -- original filename as uploaded
+  file_path TEXT NOT NULL,          -- stored UUID name on disk (relative to uploads/)
+  file_size INTEGER,
+  mime_type TEXT,
+  source TEXT,                      -- 'upload' | 'zip:<archive name>'
+  suggested_canonical TEXT,         -- classifier type key, e.g. GST_RETURNS
+  suggested_doc_type TEXT,          -- the checklist folder it maps to
+  confidence REAL,
+  signals TEXT,                     -- JSON array of matched signals (explainability)
+  readable INTEGER DEFAULT 1,       -- 0 = could not be read (OCR failed / office doc)
+  reason TEXT,                      -- 'ocr_pending' | 'image' | 'office' | 'unreadable' | NULL
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_doc_staging_batch ON document_staging(batch_id);
+
+-- A no-login upload link a staff member generates for a client. The random token is the
+-- credential; the client opens it and uploads documents straight into the case checklist.
+-- Re-validated against the DB on every request, so revoke/expiry bite immediately.
+CREATE TABLE IF NOT EXISTS upload_links (
+  id INTEGER PRIMARY KEY,
+  token TEXT NOT NULL UNIQUE,
+  case_id INTEGER NOT NULL REFERENCES cases(id),
+  note TEXT,                        -- optional label (e.g. who it was sent to)
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT,
+  expires_at TEXT,
+  revoked_at TEXT,                  -- set when a staff member revokes it
+  last_used_at TEXT,
+  upload_count INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_upload_links_case ON upload_links(case_id);
+
+-- Which checklist rows a given link requests from the client (the "pendencies").
+CREATE TABLE IF NOT EXISTS upload_link_docs (
+  id INTEGER PRIMARY KEY,
+  link_id INTEGER NOT NULL REFERENCES upload_links(id),
+  document_id INTEGER NOT NULL REFERENCES documents(id)
+);
+CREATE INDEX IF NOT EXISTS idx_upload_link_docs ON upload_link_docs(link_id);
 `;
 
 export function initSchema() {
@@ -343,6 +391,9 @@ export function initSchema() {
   addColumn('pendency_files', 'superseded', 'superseded INTEGER DEFAULT 0');
   // Optional partner-set "needed by" deadline that drives the pendency SLA light.
   addColumn('pendencies', 'due_date', 'due_date TEXT');
+  // Marks a file uploaded by a client through a no-login upload link (NULL = staff upload).
+  // Lets the client portal show only the client's own files, scoped to their link.
+  addColumn('document_files', 'upload_link_id', 'upload_link_id INTEGER');
   // Seed the first connector partner so the "Share with partner" picker has something.
   const hasGrowth = db.prepare('SELECT id FROM partners WHERE name = ?').get('Growth Financial Services');
   if (!hasGrowth) db.prepare('INSERT INTO partners (name, active, created_at) VALUES (?, 1, ?)').run('Growth Financial Services', new Date().toISOString());

@@ -39,10 +39,11 @@ node src/scripts/load-employees.js [--apply]              # load real team; dry-
 
 ## Stack — and why it's deliberately tiny
 
-**9 runtime dependencies total.** Frontend (3): React 18 + TypeScript + Vite + React Router.
-Backend (6): Node 24 + Express 4 + `cors` + `multer` (uploads) + `nodemailer` (SMTP fallback) +
-`node-windows` (service) + `pdfjs-dist` (KYC autofill text extraction). Root dev-only:
-`concurrently`. Everything else is Node built-ins.
+**10 runtime dependencies total.** Frontend (3): React 18 + TypeScript + Vite + React Router.
+Backend (7): Node 24 + Express 4 + `cors` + `multer` (uploads) + `nodemailer` (SMTP fallback) +
+`node-windows` (service) + `pdfjs-dist` (PDF text) + **`tesseract.js`** (offline OCR — the one
+deliberate heavyweight dep, see *Smart document intake*; OCR genuinely can't be hand-rolled). Root
+dev-only: `concurrently`. Everything else is Node built-ins.
 
 The unusual choices are intentional — **don't "modernise" these without a reason**:
 
@@ -89,7 +90,8 @@ notifications, financials, document_files`.
 
 **Documents hold MANY files.** A checklist row (`documents`) is one required item; each uploaded
 file is a `document_files` row (one-to-many). Upload is `POST /api/documents/:id/files`
-(multer `.array`, ≤30 files/row, 15 MB each); per-file download/delete via `/api/document-files/:id`.
+(multer `.array`, ≤30 files/row; **no per-file size limit** — removed on request; the uploaders stream
+to disk / hold in memory for the read paths); per-file download/delete via `/api/document-files/:id`.
 A row counts as "collected" when it has ≥1 file OR a non-pending status. The old single-file
 columns on `documents` are legacy — the boot migration copies any into `document_files`.
 
@@ -283,7 +285,9 @@ backup script · Windows-service scripts · multi-year financials + CMA engine �
 generated Credit Note / CMA / Project Report · toast + confirm system ·
 KYC autofill from PDF text layer (Phase 1 — text PDFs only, no OCR yet) ·
 per-case Document Register (printable) · download-all-documents ZIP (hand-rolled `zip.js`) ·
-storage indicator on Reports · **Partner Portal & document pendencies** (see below).
+storage indicator on Reports · **Partner Portal & document pendencies** (see below) ·
+**Smart document intake** — auto-classify uploads/ZIP into checklist folders + offline OCR (see below) ·
+**Client upload links** — no-login tokenized link for clients to upload into the checklist (see below).
 
 ## Partner Portal & document pendencies
 
@@ -312,6 +316,15 @@ partner reviews and **accepts/rejects (with reason)**. Replaces WhatsApp/email d
 - **Endpoints:** internal — `GET /api/partners`, `POST /api/cases/:id/partners` (share),
   `DELETE /api/case-partners/:id`, `GET /api/cases/:id/pendencies`, `POST /api/pendencies/:id/files`.
   Partner — `/api/partner/{me,cases,pendencies,pendency-files/:id}` + `/pendencies/:id/{accept,reject}`.
+- **Raising pendencies (partner side):** three ways, all via the portal Raise modal — single
+  (`POST /api/partner/pendencies`), **bulk** (`POST /api/partner/pendencies/bulk` — one case + an array
+  of `{title,description,due_date}` rows, ≤25, inserted in one transaction with **one consolidated**
+  staff notification), and **upload-a-list** (`POST /api/partner/pendencies/parse-list` — a single
+  Excel/CSV/PDF/Word/scan file is parsed into suggested rows that **pre-fill** the modal; read-only,
+  suggest-then-confirm, nothing auto-raised). Parsing lives in **`pendencylist.js`** (pure, reuses
+  `extract.js readText`, `unzip.js readZip` to crack `.xlsx`/`.docx` with no new dep, and `ocr.js` for
+  scans; auto-detects the title / remarks→details / date→needed-by columns). Admin/firm delete:
+  `DELETE /api/partners/:id` (hard purge) alongside off-board/reactivate.
 - **UI:** internal = a "🤝 Pendencies" tab on the case (`CaseDetail.tsx`, `PartnerPendenciesTab`) **plus a
   shared, firm-wide "Partner Inbox"** (`pages/PartnerInbox.tsx`, `GET /api/pendencies/inbox`) — a work
   queue of all pendencies, needs-action first, with a sidebar badge (`needs_action` = open + rejected)
@@ -363,6 +376,89 @@ partner reviews and **accepts/rejects (with reason)**. Replaces WhatsApp/email d
 - **2FA deferred** (Phase 2, per product call) — external logins currently rely on scoping +
   rate-limiting. Audit-log + 2FA are the recommended next hardening.
 
+## Smart document intake (auto-classification)
+
+Staff open a case → **Documents tab → "⬆ Upload & auto-sort"** → drop any files (PDF/image/Word/
+Excel/txt), a **ZIP**, or **a whole folder** (drag a folder, or "choose a whole folder" →
+`webkitdirectory` input; dropped folders are walked recursively via `webkitGetAsEntry`) → the system
+recognises each document's type and suggests which checklist "folder" (`doc_type` row) it belongs to;
+the user reviews/corrects in a modal, then files them. **Nothing auto-files** (suggest-then-confirm)
+and **no file is ever dropped**. Client-side, non-document files (videos, hidden/junk) are filtered out
+before upload and a batch is capped at `MAX_CLASSIFY_FILES` (150).
+
+- **`classify.js`** — a pure heuristic classifier: keyword + identifier + filename signals →
+  a canonical type (GST returns, GST cert, ITR, Audited/Provisional financials, Bank statements, CMA,
+  PAN, Aadhaar, COI, MOA/AOA, Board resolution, ROC, Udyam, KYC, …) with a confidence. It reuses
+  `extract.js` identifiers (keyword hits dominate; a lone GSTIN can't flip GST-cert vs GST-returns).
+  Three on-prem accuracy levers (no new deps, nothing leaves the office): (1) **path/filename signal**
+  — a type's `tokens` matched word-start against the lowercased filename *or folder path* (folder
+  uploads carry the relative path into the name) adds a strong weight, so `Bank Statements/apr.pdf`
+  classifies even with thin text; (2) **title/head weighting** — a keyword that also appears in
+  `text.slice(0,800)` gets a bonus, so a type keyword buried in a deep annexure scores less than one in
+  the document title; (3) **disambiguation `not:` rules + Indian-doc synonyms** — e.g. "registration
+  certificate" alone no longer wins GST-cert (needs GSTIN/REG-06/GST context), a 26AS routes to ITR not
+  PAN, Shop-&-Establishment routes to Udyam/trade-licence. Floor still routes genuinely ambiguous docs
+  to "Needs review". `mapToChecklist()` maps the type to one of the case's existing `doc_type` rows
+  (word-start token match — *not* substring, so "pan" ≠ "comPANy"), else proposes the standard label as
+  a **new row auto-created on confirm** (the checklist self-populates).
+- **`unzip.js`** — hand-rolled ZIP reader (`node:zlib` `inflateRawSync`; STORE + DEFLATE) with
+  zip-bomb caps (≤60 entries, ≤15 MB/entry, ≤150 MB total, no nested zips). Counterpart to `zip.js`.
+- **`extract.js`** — adds `readText()` (PDF via `pdfText`, txt via `plainText`; flags `needsOcr` for
+  images/scans) + a **masked** Aadhaar signal (never store/surface the full number — PII).
+- **`ocr.js`** — offline OCR via **`tesseract.js`** (English, WASM, fully on-prem, no network). Images
+  OCR directly; scanned PDFs have their embedded DCTDecode (JPEG) page images pulled from the PDF
+  stream (no native canvas). OCR text is a **classification signal only** (keywords, not perfect text),
+  so moderate accuracy is fine. One shared worker, terminated on idle.
+  ⚠️ **Setup:** `cd server && npm run fetch-ocr-assets` once downloads the ~10 MB English model into
+  `server/ocr-assets/` (**gitignored**); OCR is offline thereafter. **Without it the app runs fine —
+  scans just land in "Needs review".** `ocrAvailable()` gates it.
+- **Staging model:** `document_staging` table — each uploaded/zip file is written to `uploads/` (UUID
+  name) immediately, so **"confirm" is a pure DB move** (insert `document_files` + flip
+  `pending→received` + delete the staging row — no byte copy, no re-upload; ZIP entries work the same).
+  Scans stage as `reason='ocr_pending'` and a **fire-and-forget in-process OCR pass** fills them in;
+  the modal polls and live-updates ("Reading…" → a type).
+- **Endpoints** (staff-only, under the case, all `requireAuth`): `POST /api/cases/:id/documents/classify`
+  (memory multer + its own wider MIME filter incl. zip/txt — the manual-attach `ALLOWED_MIME` stays
+  strict), `GET`/`DELETE /api/cases/:id/documents/staging/:batchId` (poll / cancel),
+  `POST /api/cases/:id/documents/file-batch` (commit; validates labels against case rows + canonical
+  set; `__SKIP__`/`__UNCLASSIFIED__` handled). Orphan batches GC'd after 6 h (`setInterval` in
+  `index.js`); case-delete clears staging.
+- **UI:** `client/src/DocumentTriage.tsx` (modal — drop-zone → review table with confidence chips, zip
+  badges, a per-row folder `<select>`); button wired into the `Documents` component in `CaseDetail.tsx`.
+- **Deferred:** `.docx`/`.xlsx` text (reuse `unzip.js` + XML), Hindi OCR, and **general intake** (detect
+  which client/case by matching PAN/entity name — a case-less drop-zone).
+
+## Client upload links (no-login magic link)
+
+Staff generate a **tokenized, no-login link** for a client to upload documents straight into the case
+**document checklist** (`documents`/`document_files`) — no account, mirrors the partner portal but
+link-based.
+
+- **Tables** (`db.js`): `upload_links` (random `token`, `case_id`, `expires_at`, `revoked_at`,
+  `last_used_at`, `upload_count`) + `upload_link_docs` (which checklist rows this link requests) +
+  `document_files.upload_link_id` (marks a file as client-uploaded through a link; NULL = staff).
+- **Public endpoints** (NO auth) registered **before** `app.use('/api', requireAuth)` so they skip the
+  gate, under `/api/public/upload/:token`: `GET` (firm + client name + requested rows + **only the
+  client's own files**), `POST …/documents/:docId/files` (reuses the `upload` multer + `document_files`
+  insert + `pending→received` flip; `uploaded_by=NULL`, `upload_link_id` set; `notifyStaff` type
+  `client_upload`), and `GET`/`DELETE …/files/:fileId` (scoped to files with `upload_link_id = this
+  link`). `resolveLink()` re-checks the DB every request so **revoke/expiry bite immediately**; a small
+  in-memory `pubThrottle` rate-limits by token+IP. The browser route `/upload/:token` is served
+  `index.html` by the SPA fallback (public routes are `/api/public/*`, never swallowed).
+- **Staff endpoints** (authed): `POST /api/cases/:id/upload-links` (pick `document_ids` + auto-create
+  `new_doc_types`, default 14-day expiry, returns the token), `GET /api/cases/:id/upload-links` (status
+  list), `POST /api/upload-links/:id/revoke`. Case/client delete clears `upload_link_docs`+`upload_links`.
+- **UI:** `client/src/pages/UploadPortal.tsx` — a standalone public page rendered by a top-level
+  `<Route path="/upload/:token">` in `App.tsx` **outside** `AuthProvider`/`StoreProvider` (like
+  `PartnerPortal`); shows the requested list + the client's own files + an upload box per item. Staff
+  open it from a **🔗 Client link** button → `ClientLinkModal` on the case Documents tab (`CaseDetail.tsx`):
+  pick rows to request (+ add new), set expiry, **Generate** → copy link; lists existing links + revoke.
+- **Security:** `randomBytes(24)` token, scoped to its case + requested rows only (uploads to any other
+  `docId` → 404), only the client's own files exposed/removable, UUID disk names + `ALLOWED_MIME`,
+  served only via the token endpoint, rate-limited; staff create/revoke stays behind `requireAuth`.
+  Link URL uses `APP_URL` (server) but the staff modal builds it from `window.location.origin` so it
+  works without `APP_URL` set. Firm name = `FIRM_NAME` env (default "FinAxis Wealth & Finance").
+
 ## Not built yet
 
 - **Deployment to the 24/7 machine + Tailscale** (hardware not purchased yet — runbook is in
@@ -372,7 +468,7 @@ partner reviews and **accepts/rejects (with reason)**. Replaces WhatsApp/email d
 - **KYC autofill Phase 2 (OCR for scanned images)** — Phase 1 handles text PDFs only. Phase 2
   needs a decision: bundle Tesseract's offline traineddata (~15 MB, stays on-prem) vs an
   external OCR/LLM service (more accurate, but client docs leave the office).
-- Bank master / bank-fit engine · client portal · renewal automation
+- Bank master / bank-fit engine · full client portal (login-based) · renewal automation
 - **Server-side pagination — deliberately skipped.** At <10 cases/month it's premature.
   Revisit only if volume grows into the thousands.
 

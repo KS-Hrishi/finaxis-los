@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, downloadFile, fmtDateTime, fmtBytes } from '../api';
+import { api, downloadFile, fmtDateTime, fmtBytes, uploadFiles } from '../api';
 import { useAuth } from '../auth';
 import { useToast } from '../Toast';
 import { Spinner, PendencyTimeline, SlaLight } from '../components';
@@ -17,7 +17,7 @@ const STATUS: Record<string, { label: string; cls: string; note: string }> = {
 
 export default function PartnerPortal() {
   const { user, logout } = useAuth();
-  const { success, error } = useToast();
+  const { success, error, confirm } = useToast();
   const [me, setMe] = useState<any>(null);
   const [items, setItems] = useState<Pendency[] | null>(null);
   const [filter, setFilter] = useState('');
@@ -55,6 +55,13 @@ export default function PartnerPortal() {
       await load();
       success(action === 'accept' ? 'Accepted' : 'Sent back to FinAxis');
     } catch (e: any) { error(e.message); }
+  };
+
+  const del = async (id: number) => {
+    const ok = await confirm({ message: 'Delete this request? It is removed for FinAxis too and can’t be undone.', confirmLabel: 'Delete', danger: true });
+    if (!ok) return;
+    try { await api.del(`/partner/pendencies/${id}`); await load(); success('Request deleted'); }
+    catch (e: any) { error(e.message); }
   };
 
   const counts = (items || []).reduce((a, p) => { a[p.status] = (a[p.status] || 0) + 1; return a; }, {} as Record<string, number>);
@@ -191,7 +198,7 @@ export default function PartnerPortal() {
                   </div>
                   {open && (
                     <div className="pp-case-items">
-                      {g.items.map((p) => <PendencyCard key={p.id} p={p} onAct={act} hideCase defaultOpen={p.status === 'submitted'} />)}
+                      {g.items.map((p) => <PendencyCard key={p.id} p={p} onAct={act} onDelete={del} hideCase defaultOpen={p.status === 'submitted'} />)}
                     </div>
                   )}
                 </div>
@@ -298,7 +305,7 @@ function DsaModal({ agreement, onClose }: { agreement: PartnerAgreement; onClose
   );
 }
 
-function PendencyCard({ p, onAct, hideCase, defaultOpen }: { p: Pendency; onAct: (id: number, a: 'accept' | 'reject', reason?: string) => void; hideCase?: boolean; defaultOpen?: boolean }) {
+function PendencyCard({ p, onAct, onDelete, hideCase, defaultOpen }: { p: Pendency; onAct: (id: number, a: 'accept' | 'reject', reason?: string) => void; onDelete?: (id: number) => void; hideCase?: boolean; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(!!defaultOpen);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
@@ -370,32 +377,63 @@ function PendencyCard({ p, onAct, hideCase, defaultOpen }: { p: Pendency; onAct:
       )}
       <PendencyTimeline events={p.events} />
 
+      {onDelete && (p.status === 'open' || p.status === 'rejected') && (
+        <div style={{ marginTop: 10 }}>
+          <button className="btn btn-sm btn-danger" onClick={() => onDelete(p.id)} title="Remove this request (it disappears for FinAxis too)">🗑 Delete request</button>
+        </div>
+      )}
+
       </div>)}
     </div>
   );
 }
 
+interface RaiseRow { title: string; desc: string; dueDate: string }
+
 function RaiseModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { error, success } = useToast();
   const [cases, setCases] = useState<PartnerCase[]>([]);
   const [caseId, setCaseId] = useState('');
-  const [title, setTitle] = useState('');
-  const [desc, setDesc] = useState('');
-  const [dueDate, setDueDate] = useState('');
+  const [rows, setRows] = useState<RaiseRow[]>([{ title: '', desc: '', dueDate: '' }]);
   const [saving, setSaving] = useState(false);
+  const [parsing, setParsing] = useState(false);
   useEffect(() => { api.get<PartnerCase[]>('/partner/cases').then(setCases).catch(() => {}); }, []);
 
+  // upload a list file (Excel/CSV/PDF/Word/scan) → server parses it → pre-fill the rows for review
+  const parseList = async (file: File | null | undefined) => {
+    if (!file) return;
+    setParsing(true);
+    try {
+      const r = await uploadFiles<{ items: { title: string; description?: string; due_date?: string | null }[]; count: number; note?: string }>('/partner/pendencies/parse-list', [file]);
+      if (r.count > 0) {
+        const parsed = r.items.map((it) => ({ title: it.title || '', desc: it.description || '', dueDate: it.due_date || '' }));
+        setRows((cur) => cur.every((x) => !x.title.trim() && !x.desc.trim()) ? parsed : [...cur.filter((x) => x.title.trim()), ...parsed]);
+        success(`Found ${r.count} document${r.count === 1 ? '' : 's'} — review and raise`);
+      } else { error(r.note || 'No document list found in that file'); }
+    } catch (e: any) { error(e.message || 'Could not read that file'); }
+    finally { setParsing(false); }
+  };
+
+  const addRow = () => setRows((r) => [...r, { title: '', desc: '', dueDate: '' }]);
+  const removeRow = (i: number) => setRows((r) => r.filter((_, idx) => idx !== i));
+  const patchRow = (i: number, field: keyof RaiseRow, val: string) => setRows((r) => r.map((row, idx) => idx === i ? { ...row, [field]: val } : row));
+  const validCount = rows.filter((r) => r.title.trim()).length;
+
   const submit = async () => {
-    if (!caseId || !title.trim()) { error('Pick a case and enter what you need'); return; }
+    const items = rows.filter((r) => r.title.trim()).map((r) => ({ title: r.title.trim(), description: r.desc.trim(), due_date: r.dueDate || null }));
+    if (!caseId || !items.length) { error('Pick a case and add at least one document'); return; }
     setSaving(true);
-    try { await api.post('/partner/pendencies', { case_id: Number(caseId), title: title.trim(), description: desc.trim(), due_date: dueDate || null }); success('Pendency raised'); onDone(); }
-    catch (e: any) { error(e.message); setSaving(false); }
+    try {
+      const r = await api.post<{ count: number }>('/partner/pendencies/bulk', { case_id: Number(caseId), items });
+      success(`Raised ${r.count} pendenc${r.count === 1 ? 'y' : 'ies'}`);
+      onDone();
+    } catch (e: any) { error(e.message); setSaving(false); }
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
-        <div className="modal-head"><h3>Raise a document pendency</h3><button className="btn btn-sm" onClick={onClose}>✕</button></div>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 620 }}>
+        <div className="modal-head"><h3>Raise document pendencies</h3><button className="btn btn-sm" onClick={onClose}>✕</button></div>
         <div className="modal-body">
           <div className="form-row"><label>Case *</label>
             <select value={caseId} onChange={(e) => setCaseId(e.target.value)}>
@@ -403,13 +441,30 @@ function RaiseModal({ onClose, onDone }: { onClose: () => void; onDone: () => vo
               {cases.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.client_name}</option>)}
             </select>
           </div>
-          <div className="form-row"><label>What do you need? *</label><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Latest 6-month bank statement" autoFocus /></div>
-          <div className="form-row"><label>Details</label><textarea rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Any specifics — account, period, format…" /></div>
-          <div className="form-row"><label>Needed by</label><input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /><div className="muted" style={{ fontSize: 12 }}>Optional. Sets the SLA deadline; otherwise FinAxis has 48h to respond.</div></div>
-          {cases.length === 0 && <div className="muted" style={{ fontSize: 12.5 }}>No cases have been shared with you yet. FinAxis must share a case before you can raise a pendency on it.</div>}
+          <div className="flex" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <label style={{ fontWeight: 600, fontSize: 13 }}>Documents you need *</label>
+            <label className="btn btn-sm" style={{ cursor: parsing ? 'default' : 'pointer', margin: 0 }} title="Excel, CSV, PDF, Word, or a scan">
+              <input type="file" accept=".xlsx,.csv,.txt,.pdf,.docx,image/*" hidden disabled={parsing}
+                onChange={(e) => { parseList(e.target.files?.[0]); e.currentTarget.value = ''; }} />
+              {parsing ? 'Reading…' : '⬆ Upload a list'}
+            </label>
+          </div>
+          {rows.map((row, i) => (
+            <div className="pp-raise-row" key={i}>
+              <div className="pp-raise-top">
+                <input className="pp-raise-title" value={row.title} onChange={(e) => patchRow(i, 'title', e.target.value)} placeholder="e.g. Latest 6-month bank statement" autoFocus={i === 0} />
+                <input className="pp-raise-date" type="date" value={row.dueDate} onChange={(e) => patchRow(i, 'dueDate', e.target.value)} title="Needed by (optional)" />
+                {rows.length > 1 && <button className="btn btn-sm pp-raise-rm" onClick={() => removeRow(i)} title="Remove this document" aria-label="Remove">✕</button>}
+              </div>
+              <textarea rows={2} value={row.desc} onChange={(e) => patchRow(i, 'desc', e.target.value)} placeholder="Details — account, period, format… (optional)" />
+            </div>
+          ))}
+          <button className="btn btn-sm" onClick={addRow} style={{ marginTop: 2 }}>+ Add another document</button>
+          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>A per-document “Needed by” date sets its SLA deadline; otherwise FinAxis has 48h to respond.</div>
+          {cases.length === 0 && <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>No cases have been shared with you yet. FinAxis must share a case before you can raise a pendency on it.</div>}
           <div className="flex" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
             <button className="btn" onClick={onClose}>Cancel</button>
-            <button className="btn btn-primary" disabled={saving} onClick={submit}>{saving ? 'Raising…' : 'Raise pendency'}</button>
+            <button className="btn btn-primary" disabled={saving} onClick={submit}>{saving ? 'Raising…' : `Raise ${validCount || ''} pendenc${validCount === 1 ? 'y' : 'ies'}`.replace('  ', ' ')}</button>
           </div>
         </div>
       </div>

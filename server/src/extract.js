@@ -14,6 +14,7 @@ const RE_GSTIN = /\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z])\b/g;       
 const RE_UDYAM = /\b(UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7})\b/g;                          // UDYAM-MH-03-0012345
 const RE_CIN   = /\b([LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6})\b/g;             // U17110MH2012PTC098765
 const RE_PIN   = /\b([1-9][0-9]{5})\b/g;                                             // 400093
+const RE_AADHAAR = /\b(\d{4}\s\d{4}\s\d{4})\b/;                                      // 1234 5678 9012 (signal only)
 
 const uniq = (arr) => [...new Set(arr)];
 const matchAll = (text, re) => uniq([...text.matchAll(re)].map((m) => m[1]));
@@ -95,6 +96,9 @@ export function extractFields(rawText) {
   const name = detectName(text);
   const constitution = detectConstitution(text, pan);
   const address = detectAddress(text);
+  // Aadhaar is a CLASSIFICATION signal only — store a masked value, never the full number (PII).
+  const aadhaarMatch = text.match(RE_AADHAAR);
+  const aadhaar = aadhaarMatch ? 'XXXX XXXX ' + aadhaarMatch[1].slice(-4) : null;
 
   const fields = {};
   const add = (k, v, confidence, note) => { if (v) fields[k] = { value: v, confidence, note }; };
@@ -107,6 +111,7 @@ export function extractFields(rawText) {
   add('din', din, 'medium', 'Director Identification Number');
   add('address', address, 'low', 'Best-effort — review carefully');
   add('pincode', pincode, 'low', 'PIN code');
+  add('aadhaar', aadhaar, 'high', 'Aadhaar detected (masked)');   // classification signal; masked for PII
 
   return {
     fields,
@@ -165,4 +170,28 @@ export async function extractFromFile(buffer, mimetype, filename = '') {
 // Convenience for CLI/testing.
 export async function extractFromPath(path) {
   return extractFromFile(await readFile(path), 'application/pdf', path);
+}
+
+// Plain-text file → text (strip control chars so classifier keywords stay intact).
+export function plainText(buffer) {
+  return Buffer.from(buffer).toString('utf8').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ');
+}
+
+// Unified text reader for the auto-sort intake. Returns text when readable, else a typed
+// reason + a `needsOcr` flag for images / scanned PDFs (handled by ocr.js), or
+// reason:'office' for Word/Excel (a later phase). Never throws — never drops a file.
+export async function readText(buffer, mimetype = '', filename = '') {
+  const isPdf = mimetype === 'application/pdf' || /\.pdf$/i.test(filename);
+  const isTxt = mimetype === 'text/plain' || /\.(txt|csv)$/i.test(filename);
+  const isImg = /^image\//.test(mimetype) || /\.(jpe?g|png|webp|tiff?|bmp|gif)$/i.test(filename);
+  if (isTxt) return { ok: true, text: plainText(buffer) };
+  if (isPdf) {
+    let text;
+    try { text = await pdfText(buffer); }
+    catch { return { ok: false, reason: 'unreadable', needsOcr: false }; }   // corrupt / password-protected
+    if (text.replace(/\s/g, '').length < 20) return { ok: false, reason: 'no_text_layer', needsOcr: true }; // a scan
+    return { ok: true, text };
+  }
+  if (isImg) return { ok: false, reason: 'image', needsOcr: true };
+  return { ok: false, reason: 'office', needsOcr: false };   // doc/docx/xls/xlsx — not read yet
 }

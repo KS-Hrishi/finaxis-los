@@ -9,6 +9,7 @@ import { useStore } from '../store';
 import { EditClientModal, EditCaseModal } from '../EditModals';
 import { PromoterEditor } from '../Promoters';
 import { FinancialsEditor } from '../Financials';
+import { DocumentTriage } from '../DocumentTriage';
 
 export default function CaseDetail() {
   const { id } = useParams();
@@ -415,6 +416,8 @@ function Documents({ c, reload }: { c: CD; reload: () => Promise<any> }) {
   const done = c.documents.filter((d) => d.status !== 'pending' || d.files.length > 0).length;
   const totalFiles = c.documents.reduce((a, d) => a + d.files.length, 0);
   const [zipping, setZipping] = useState(false);
+  const [sorting, setSorting] = useState(false);
+  const [linking, setLinking] = useState(false);
   const downloadZip = async () => {
     setZipping(true);
     try { await downloadFile(`/cases/${c.id}/documents.zip`, `${c.code}-documents.zip`); }
@@ -465,8 +468,12 @@ function Documents({ c, reload }: { c: CD; reload: () => Promise<any> }) {
               {zipping ? 'Zipping…' : `⬇ Download all (${totalFiles})`}
             </button>
           )}
+          <button className="btn btn-sm" onClick={() => setLinking(true)} title="Generate a secure link for the client to upload documents themselves">🔗 Client link</button>
+          <button className="btn btn-sm btn-primary" onClick={() => setSorting(true)} title="Upload files or a ZIP — the system sorts them into the right folders">⬆ Upload &amp; auto-sort</button>
         </div>
       </div>
+      {sorting && <DocumentTriage caseId={c.id} docTypes={c.documents.map((d) => d.doc_type)} onClose={() => setSorting(false)} onDone={async () => { setSorting(false); await reload(); }} />}
+      {linking && <ClientLinkModal c={c} onClose={() => { setLinking(false); reload(); }} />}
       <div className="bar-track" style={{ height: 6, margin: '0 18px', borderRadius: 0 }}><div className="bar-fill green" style={{ width: `${c.doc_progress}%` }} /></div>
       <div className="table-wrap">
         <table className="data">
@@ -525,7 +532,7 @@ function Documents({ c, reload }: { c: CD; reload: () => Promise<any> }) {
       <div className="card-pad flex gap8" style={{ borderTop: '1px solid var(--border)' }}>
         <input placeholder="Add another document to the checklist…" value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addRow()} style={{ flex: 1, maxWidth: 380 }} />
         <button className="btn btn-sm" onClick={addRow} disabled={!adding.trim()}>+ Add</button>
-        <span className="faint" style={{ fontSize: 11.5 }}>Attach several at once, or drag files onto a row · PDF, JPG, PNG, Word, Excel · max 15 MB each</span>
+        <span className="faint" style={{ fontSize: 11.5 }}>Attach several at once, or drag files onto a row · PDF, JPG, PNG, Word, Excel</span>
       </div>
     </div>
   );
@@ -596,6 +603,120 @@ function History({ c }: { c: CD }) {
             ))}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+interface UL {
+  id: number; token: string; note: string | null; created_by_name: string; created_at: string;
+  expires_at: string | null; revoked_at: string | null; last_used_at: string | null;
+  upload_count: number; active: boolean; expired: boolean; url: string | null;
+  docs: { id: number; doc_type: string; status: string }[];
+}
+
+// Staff-only: generate a no-login link for the client to upload the requested documents.
+function ClientLinkModal({ c, onClose }: { c: CD; onClose: () => void }) {
+  const { success, error, confirm } = useToast();
+  const [links, setLinks] = useState<UL[] | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set(c.documents.filter((d) => d.status === 'pending').map((d) => d.id)));
+  const [newTypes, setNewTypes] = useState('');
+  const [days, setDays] = useState(14);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [madeUrl, setMadeUrl] = useState('');
+
+  const load = () => api.get<UL[]>(`/cases/${c.id}/upload-links`).then(setLinks).catch(() => setLinks([]));
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+
+  const toggle = (id: number) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const fullUrl = (tok: string) => `${window.location.origin}/upload/${tok}`;
+  const copy = async (url: string) => { try { await navigator.clipboard.writeText(url); success('Link copied'); } catch { error('Copy failed — select and copy manually'); } };
+
+  const generate = async () => {
+    const new_doc_types = newTypes.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+    if (!selected.size && !new_doc_types.length) { error('Pick at least one document to request'); return; }
+    setBusy(true);
+    try {
+      const l = await api.post<UL>(`/cases/${c.id}/upload-links`, { document_ids: [...selected], new_doc_types, note: note.trim(), expires_in_days: days });
+      setMadeUrl(fullUrl(l.token));
+      setNewTypes(''); setNote('');
+      await load();
+      success('Link generated');
+    } catch (e: any) { error(e.message); }
+    finally { setBusy(false); }
+  };
+  const revoke = async (id: number) => {
+    if (!await confirm({ message: 'Revoke this link? The client can no longer use it.', confirmLabel: 'Revoke', danger: true })) return;
+    try { await api.post(`/upload-links/${id}/revoke`, {}); await load(); success('Link revoked'); } catch (e: any) { error(e.message); }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 640 }}>
+        <div className="modal-head"><h3>Client upload link</h3><button className="btn btn-sm" onClick={onClose}>✕</button></div>
+        <div className="modal-body">
+          <div className="muted" style={{ fontSize: 13, marginBottom: 8 }}>Generate a secure link the client can open (no login) to upload the documents you request. Uploads land in this case's checklist.</div>
+
+          <label style={{ fontWeight: 600, fontSize: 13 }}>Documents to request</label>
+          <div className="ul-pick">
+            {c.documents.map((d) => (
+              <label key={d.id} className="ul-pick-row">
+                <input type="checkbox" checked={selected.has(d.id)} onChange={() => toggle(d.id)} />
+                <span>{d.doc_type}</span>
+                {d.files.length > 0 && <span className="faint" style={{ fontSize: 11 }}>· {d.files.length} file{d.files.length === 1 ? '' : 's'}</span>}
+              </label>
+            ))}
+            {c.documents.length === 0 && <div className="muted" style={{ fontSize: 12.5 }}>No checklist items yet — add some below.</div>}
+          </div>
+          <div className="form-row"><label>Add new documents (one per line)</label>
+            <textarea rows={2} value={newTypes} onChange={(e) => setNewTypes(e.target.value)} placeholder="e.g. Latest electricity bill" />
+          </div>
+          <div className="flex gap8 wrap" style={{ alignItems: 'flex-end' }}>
+            <div className="form-row" style={{ margin: 0 }}><label>Expires in (days)</label>
+              <input type="number" min={1} max={90} value={days} onChange={(e) => setDays(Number(e.target.value) || 14)} style={{ width: 90 }} />
+            </div>
+            <div className="form-row" style={{ margin: 0, flex: 1, minWidth: 180 }}><label>Note (optional)</label>
+              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. sent to Mr. Sharma" />
+            </div>
+            <button className="btn btn-primary" disabled={busy} onClick={generate}>{busy ? 'Generating…' : '🔗 Generate link'}</button>
+          </div>
+
+          {madeUrl && (
+            <div className="ul-made">
+              <div className="faint" style={{ fontSize: 11.5, marginBottom: 4 }}>Share this link with the client:</div>
+              <div className="flex gap8 wrap">
+                <input readOnly value={madeUrl} onFocus={(e) => e.currentTarget.select()} style={{ flex: 1, minWidth: 220, fontSize: 12.5 }} />
+                <button className="btn btn-sm btn-primary" onClick={() => copy(madeUrl)}>Copy</button>
+              </div>
+            </div>
+          )}
+
+          {links && links.length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <label style={{ fontWeight: 600, fontSize: 13 }}>Links for this case</label>
+              <div className="table-wrap">
+                <table className="data">
+                  <thead><tr><th>Status</th><th>Docs</th><th className="num">Uploads</th><th>Expires</th><th className="right"></th></tr></thead>
+                  <tbody>
+                    {links.map((l) => (
+                      <tr key={l.id}>
+                        <td>{l.revoked_at ? <span className="doc-status pending">Revoked</span> : l.expired ? <span className="doc-status pending">Expired</span> : <span className="doc-status verified">Active</span>}</td>
+                        <td className="faint">{l.docs.length}</td>
+                        <td className="num">{l.upload_count}</td>
+                        <td className="faint nowrap">{l.expires_at ? fmtDate(l.expires_at) : '—'}</td>
+                        <td className="right nowrap">
+                          {l.active && <button className="btn btn-sm" onClick={() => copy(fullUrl(l.token))}>Copy</button>}{' '}
+                          {l.active && <button className="btn btn-sm btn-danger" onClick={() => revoke(l.id)}>Revoke</button>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

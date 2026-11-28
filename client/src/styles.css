@@ -319,6 +319,41 @@ table.data tbody tr.clickable:hover { background: var(--brand-light); cursor: po
 .pp-search-clear { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; color: var(--text-faint); font-size: 13px; line-height: 1; padding: 5px 7px; border-radius: 6px; }
 .pp-search-clear:hover { background: var(--surface-2); color: var(--text); }
 
+/* ---- client upload portal (public /upload/:token) ---- */
+.ul-wrap { max-width: 720px; margin: 0 auto; padding: 24px 16px 60px; }
+.ul-head { text-align: center; padding: 8px 0 18px; }
+.ul-logo { font-weight: 800; font-size: 22px; color: var(--brand); letter-spacing: .3px; }
+.ul-sub { color: var(--text-faint); font-size: 13px; margin-top: 2px; }
+.ul-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px; margin-bottom: 12px; }
+.ul-center { text-align: center; padding: 36px 18px; }
+.ul-note { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 8px 0; }
+.ul-progress { font-size: 12.5px; color: var(--text-faint); margin-top: 6px; }
+.ul-item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ul-chip { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.ul-chip.ok { background: var(--l-green-bg); color: var(--l-green); }
+.ul-chip.need { background: var(--surface-2); color: var(--text-faint); }
+.ul-files { margin: 10px 0 4px; display: flex; flex-direction: column; gap: 4px; }
+.ul-file { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.ul-file a { color: var(--brand); text-decoration: none; word-break: break-word; }
+.ul-x { margin-left: auto; border: none; background: none; color: var(--text-faint); cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 6px; }
+.ul-x:hover { background: var(--l-red-bg); color: var(--l-red); }
+.ul-upload { margin-top: 10px; cursor: pointer; }
+.ul-foot { text-align: center; color: var(--text-faint); font-size: 12px; margin-top: 18px; }
+
+/* ---- client-link modal (staff side) ---- */
+.ul-pick { max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; margin: 4px 0 10px; }
+.ul-pick-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13.5px; }
+.ul-made { background: var(--l-green-bg); border-radius: 8px; padding: 10px; margin-top: 12px; }
+
+/* bulk "raise pendencies" rows */
+.pp-raise-row { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; margin: 6px 0; background: var(--surface-2); }
+.pp-raise-top { display: flex; gap: 8px; align-items: center; }
+.pp-raise-title { flex: 1 1 auto; min-width: 0; }
+.pp-raise-date { flex: 0 0 auto; width: 150px; }
+.pp-raise-rm { flex: 0 0 auto; color: var(--text-faint); }
+.pp-raise-row textarea { width: 100%; margin-top: 8px; }
+@media (max-width: 560px) { .pp-raise-top { flex-wrap: wrap; } .pp-raise-date { width: 100%; } }
+
 /* At-a-glance status bar — clickable stat tiles that also filter the list. */
 .pp-stats { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .pp-stat { flex: 1 1 96px; min-width: 92px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; font-family: inherit; text-align: left; transition: border-color .12s, background .12s; }
@@ -505,6 +540,20 @@ table.data tbody tr.clickable:hover { background: var(--brand-light); cursor: po
 .mpbf-grid span { color: var(--text-muted); }
 .mpbf-grid b { font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) { .mpbf-grid { grid-template-columns: 1fr 1fr; } }
+
+/* ---------- Document auto-sort triage ---------- */
+.dt-drop { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 34px 20px; border: 2px dashed var(--border-strong, #c4d0e0); border-radius: 12px; cursor: pointer; background: var(--surface-2); transition: border-color .15s, background .15s; }
+.dt-drop:hover, .dt-drop.over { border-color: var(--brand); background: var(--brand-light); }
+.dt-drop-ico { font-size: 34px; }
+.dt-or { text-align: center; margin-top: 10px; font-size: 12.5px; color: var(--text-muted); }
+.dt-reading { display: flex; flex-direction: column; align-items: center; padding: 40px 0; color: var(--text-muted); }
+.dt-table td { vertical-align: middle; }
+.dt-badge { display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); background: var(--surface-2); border: 1px solid var(--border); padding: 1px 6px; border-radius: 5px; margin-top: 3px; }
+.dt-select { width: 100%; max-width: 300px; font-size: 12.5px; }
+.dt-conf { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: 20px; text-transform: capitalize; }
+.dt-conf.high { background: var(--l-green-bg); color: var(--l-green); }
+.dt-conf.medium { background: var(--l-yellow-bg); color: var(--l-yellow); }
+.dt-conf.low { background: var(--l-black-bg); color: var(--l-black); }
 
 @media print {
   /* Always print on the light palette — official documents go on white paper,

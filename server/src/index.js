@@ -10,14 +10,18 @@ import { can, globalPerms, caseCaps, requirePerm, ROLES, parseRoles, serializeRo
 import { startAutomation, runAutomation, runDailyDigest, runWeeklyDigest } from './automation.js';
 import { mailConfigured, mailMode, sendMail } from './mailer.js';
 import { buildCma } from './cma.js';
-import { extractFromFile } from './extract.js';
+import { extractFromFile, extractFields, readText } from './extract.js';
+import { readZip } from './unzip.js';
+import { classify, mapToChecklist, TYPES, UNCLASSIFIED, UNCLASSIFIED_LABEL } from './classify.js';
+import { ocrBuffer, ocrAvailable } from './ocr.js';
+import { textToItems, csvToItems, xlsxRows, docxText } from './pendencylist.js';
 import { buildZip } from './zip.js';
 import { DSA, DSA_VERSION } from './agreement.js';
 import multer from 'multer';
-import { existsSync, mkdirSync, unlinkSync, readFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
+import { existsSync, mkdirSync, unlinkSync, readFileSync, writeFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, extname, basename } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIST = join(__dirname, '..', '..', 'client', 'dist');
@@ -36,7 +40,7 @@ const upload = multer({
     destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
     filename: (_req, file, cb) => cb(null, `${randomUUID()}${extname(file.originalname).slice(0, 10)}`),
   }),
-  limits: { fileSize: 15 * 1024 * 1024 }, // 15 MB
+  // no per-file size limit (removed on request) — files stream to disk
   fileFilter: (_req, file, cb) => {
     if (!ALLOWED_MIME.has(file.mimetype)) return cb(new Error('Unsupported file type. Allowed: PDF, JPG, PNG, WEBP, Word, Excel.'));
     cb(null, true);
@@ -181,6 +185,102 @@ app.post('/api/auth/change-password', requireAuth, (req, res) => {
   if (verifyPassword(new_password, u.password_hash)) return res.status(400).json({ error: 'New password must be different from the current one' });
   // they've now chosen their own password — lift the forced-change flag
   db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(hashPassword(new_password), u.id);
+  res.json({ ok: true });
+});
+
+// ======================================================================
+//  PUBLIC client upload portal — NO LOGIN. A staff-generated link lets a
+//  client upload documents into a case's checklist. Registered BEFORE the
+//  auth gate below, so these routes skip requireAuth. Every route re-checks
+//  the token against the DB (revoke/expiry bite immediately) and is scoped
+//  strictly to the link's case + its requested checklist rows.
+// ======================================================================
+const FIRM_NAME = process.env.FIRM_NAME || 'FinAxis Wealth & Finance';
+const CLIENT_UPLOAD_MAX_FILES = 30;
+
+// in-memory throttle for the public endpoints (per token+IP, rolling minute)
+const pubHits = new Map();
+const pubThrottle = (req, res, next) => {
+  const key = `${req.params.token || ''}|${req.ip || ''}`;
+  const now = Date.now();
+  const h = pubHits.get(key);
+  if (!h || now - h.start > 60_000) pubHits.set(key, { start: now, n: 1 });
+  else { h.n++; if (h.n > 120) return res.status(429).json({ error: 'Too many requests — please slow down.' }); }
+  next();
+};
+setInterval(() => { const now = Date.now(); for (const [k, h] of pubHits) if (now - h.start > 120_000) pubHits.delete(k); }, 300_000).unref?.();
+
+// resolve a link token → the row, or null if missing / revoked / expired
+const resolveLink = (token) => {
+  if (!token || token.length < 20) return null;
+  const l = db.prepare('SELECT * FROM upload_links WHERE token=?').get(String(token));
+  if (!l || l.revoked_at) return null;
+  if (l.expires_at && new Date(l.expires_at).getTime() < Date.now()) return null;
+  return l;
+};
+// the public shape of a link: firm + client + requested rows with the CLIENT'S OWN files only
+const publicLinkView = (l) => {
+  const c = db.prepare('SELECT id, code, client_id FROM cases WHERE id=?').get(l.case_id) || {};
+  const client = db.prepare('SELECT name FROM clients WHERE id=?').get(c.client_id) || {};
+  const rows = db.prepare(
+    `SELECT d.id, d.doc_type, d.status FROM upload_link_docs ld JOIN documents d ON d.id = ld.document_id
+       WHERE ld.link_id=? ORDER BY d.id`
+  ).all(l.id);
+  const items = rows.map((d) => ({
+    document_id: d.id, doc_type: d.doc_type,
+    files: db.prepare('SELECT id, file_name, file_size, uploaded_at FROM document_files WHERE document_id=? AND upload_link_id=? ORDER BY id').all(d.id, l.id),
+  }));
+  return { firm: FIRM_NAME, client_name: client.name || 'your case', note: l.note || null, expires_at: l.expires_at, items };
+};
+
+app.get('/api/public/upload/:token', pubThrottle, (req, res) => {
+  const l = resolveLink(req.params.token);
+  if (!l) return res.status(410).json({ error: 'This upload link is no longer active. Please contact FinAxis for a new one.' });
+  res.json(publicLinkView(l));
+});
+
+app.post('/api/public/upload/:token/documents/:docId/files', pubThrottle, (req, res) => {
+  const l = resolveLink(req.params.token);
+  if (!l) return res.status(410).json({ error: 'This upload link is no longer active.' });
+  const docId = Number(req.params.docId);
+  const requested = db.prepare('SELECT 1 FROM upload_link_docs WHERE link_id=? AND document_id=?').get(l.id, docId);
+  const d = db.prepare('SELECT * FROM documents WHERE id=? AND case_id=?').get(docId, l.case_id);
+  if (!requested || !d) return res.status(404).json({ error: 'That document is not part of this request.' });
+  upload.array('files', CLIENT_UPLOAD_MAX_FILES)(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message });
+    if (!req.files || !req.files.length) return res.status(400).json({ error: 'No files uploaded' });
+    const ins = db.prepare(`INSERT INTO document_files (document_id,case_id,file_name,file_path,file_size,mime_type,uploaded_by,upload_link_id,uploaded_at) VALUES (?,?,?,?,?,?,?,?,?)`);
+    for (const f of req.files) ins.run(d.id, d.case_id, basename(f.originalname), f.filename, f.size, f.mimetype, null, l.id, nowISO());
+    if (d.status === 'pending') db.prepare("UPDATE documents SET status='received', received_at=COALESCE(received_at, ?) WHERE id=?").run(nowISO(), d.id);
+    db.prepare('UPDATE upload_links SET upload_count=upload_count+?, last_used_at=? WHERE id=?').run(req.files.length, nowISO(), l.id);
+    const code = (db.prepare('SELECT code FROM cases WHERE id=?').get(l.case_id) || {}).code || '';
+    notifyStaff(l.case_id, { type: 'client_upload', severity: 'warning', title: `📎 Client uploaded: ${d.doc_type}`, body: `The client uploaded ${req.files.length} file${req.files.length === 1 ? '' : 's'} for "${d.doc_type}" on ${code} via their upload link.` });
+    res.status(201).json(publicLinkView(resolveLink(req.params.token)));
+  });
+});
+
+// download / remove a file the CLIENT uploaded through THIS link (never a staff file)
+const ownClientFile = (req) => {
+  const l = resolveLink(req.params.token);
+  if (!l) return { err: 410 };
+  const f = db.prepare('SELECT * FROM document_files WHERE id=? AND upload_link_id=?').get(Number(req.params.fileId), l.id);
+  if (!f) return { err: 404 };
+  return { l, f };
+};
+app.get('/api/public/upload/:token/files/:fileId', pubThrottle, (req, res) => {
+  const { f, err } = ownClientFile(req);
+  if (err) return res.status(err).json({ error: err === 410 ? 'Link no longer active.' : 'File not found' });
+  const abs = join(UPLOAD_DIR, f.file_path);
+  if (!existsSync(abs)) return res.status(404).json({ error: 'File missing on disk' });
+  res.download(abs, f.file_name || 'document');
+});
+app.delete('/api/public/upload/:token/files/:fileId', pubThrottle, (req, res) => {
+  const { f, err } = ownClientFile(req);
+  if (err) return res.status(err).json({ error: err === 410 ? 'Link no longer active.' : 'File not found' });
+  const d = db.prepare('SELECT status FROM documents WHERE id=?').get(f.document_id) || {};
+  if (d.status === 'verified') return res.status(400).json({ error: 'This document has been verified and can no longer be changed.' });
+  try { unlinkSync(join(UPLOAD_DIR, f.file_path)); } catch {}
+  db.prepare('DELETE FROM document_files WHERE id=?').run(f.id);
   res.json({ ok: true });
 });
 
@@ -417,9 +517,14 @@ app.delete('/api/cases/:id', (req, res) => {
   try {
     db.exec('BEGIN');
     unlinkCaseFiles(id);
+    for (const r of db.prepare('SELECT file_path FROM document_staging WHERE case_id=?').all(id)) { try { unlinkSync(join(UPLOAD_DIR, r.file_path)); } catch {} }
+    db.prepare('DELETE FROM document_staging WHERE case_id=?').run(id);
     db.prepare('DELETE FROM document_files WHERE case_id=?').run(id);
     db.prepare('DELETE FROM tasks WHERE case_id=?').run(id);
     db.prepare('DELETE FROM queries WHERE case_id=?').run(id);
+    // client upload links reference documents — clear them before the checklist rows
+    db.prepare('DELETE FROM upload_link_docs WHERE link_id IN (SELECT id FROM upload_links WHERE case_id=?)').run(id);
+    db.prepare('DELETE FROM upload_links WHERE case_id=?').run(id);
     db.prepare('DELETE FROM documents WHERE case_id=?').run(id);
     db.prepare('DELETE FROM stage_history WHERE case_id=?').run(id);
     // notifications.case_id is an enforced FK — must clear these or the case
@@ -464,11 +569,65 @@ app.delete('/api/documents/:id', (req, res) => {
   res.json({ ok: true, deleted: id });
 });
 
+// ---------- client upload links (staff generate a no-login link for a client) ----------
+const uploadLinkDTO = (l) => {
+  const docs = db.prepare(
+    `SELECT d.id, d.doc_type, d.status FROM upload_link_docs ld JOIN documents d ON d.id = ld.document_id WHERE ld.link_id=? ORDER BY d.id`
+  ).all(l.id);
+  const expired = l.expires_at && new Date(l.expires_at).getTime() < Date.now();
+  return {
+    id: l.id, token: l.token, note: l.note, created_at: l.created_at, created_by_name: userName(l.created_by),
+    expires_at: l.expires_at, revoked_at: l.revoked_at, last_used_at: l.last_used_at, upload_count: l.upload_count,
+    active: !l.revoked_at && !expired, expired: !!expired, docs,
+    url: (process.env.APP_URL || '') ? `${process.env.APP_URL}/upload/${l.token}` : null,
+  };
+};
+
+app.post('/api/cases/:id/upload-links', (req, res) => {
+  const caseId = Number(req.params.id);
+  if (!db.prepare('SELECT id FROM cases WHERE id=?').get(caseId)) return res.status(404).json({ error: 'Case not found' });
+  const { document_ids, new_doc_types, note, expires_in_days } = req.body || {};
+  const docIds = new Set();
+  for (const id of Array.isArray(document_ids) ? document_ids : []) {
+    if (db.prepare('SELECT id FROM documents WHERE id=? AND case_id=?').get(Number(id), caseId)) docIds.add(Number(id));
+  }
+  // auto-create any requested-but-new checklist rows
+  for (const raw of Array.isArray(new_doc_types) ? new_doc_types : []) {
+    const label = String(raw || '').trim();
+    if (!label) continue;
+    const info = db.prepare("INSERT INTO documents (case_id,doc_type,mandatory,status) VALUES (?,?,0,'pending')").run(caseId, label);
+    docIds.add(Number(info.lastInsertRowid));
+  }
+  if (!docIds.size) return res.status(400).json({ error: 'Pick at least one document to request from the client.' });
+
+  const days = Math.min(90, Math.max(1, Number(expires_in_days) || 14));
+  const expires = new Date(Date.now() + days * 86400000).toISOString();
+  const token = randomBytes(24).toString('base64url');
+  const info = db.prepare('INSERT INTO upload_links (token,case_id,note,created_by,created_at,expires_at) VALUES (?,?,?,?,?,?)')
+    .run(token, caseId, (note || '').trim() || null, req.user.uid, nowISO(), expires);
+  const linkId = Number(info.lastInsertRowid);
+  const insDoc = db.prepare('INSERT INTO upload_link_docs (link_id,document_id) VALUES (?,?)');
+  for (const did of docIds) insDoc.run(linkId, did);
+  res.status(201).json(uploadLinkDTO(db.prepare('SELECT * FROM upload_links WHERE id=?').get(linkId)));
+});
+
+app.get('/api/cases/:id/upload-links', (req, res) => {
+  const caseId = Number(req.params.id);
+  const rows = db.prepare('SELECT * FROM upload_links WHERE case_id=? ORDER BY id DESC').all(caseId);
+  res.json(rows.map(uploadLinkDTO));
+});
+
+app.post('/api/upload-links/:id/revoke', (req, res) => {
+  const l = db.prepare('SELECT * FROM upload_links WHERE id=?').get(Number(req.params.id));
+  if (!l) return res.status(404).json({ error: 'Link not found' });
+  if (!l.revoked_at) db.prepare('UPDATE upload_links SET revoked_at=? WHERE id=?').run(nowISO(), l.id);
+  res.json({ ok: true });
+});
+
 // ---------- KYC autofill (read a document, suggest field values) ----------
 // The uploaded file is held in memory and NOT stored — this is a read-only assist.
 const extractUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 15 * 1024 * 1024 },
 });
 app.post('/api/extract', (req, res) => {
   extractUpload.single('file')(req, res, async (err) => {
@@ -533,6 +692,182 @@ app.delete('/api/document-files/:fileId', (req, res) => {
   db.prepare('DELETE FROM document_files WHERE id=?').run(f.id);
   res.json({ ok: true, deleted: f.id });
 });
+
+// ---------- auto-sort document intake (classify → review → file) ----------
+// Upload any files (or a ZIP); the system reads each, guesses its document type, and stages
+// it. The user confirms/corrects in a modal, then files them into checklist rows. Scanned
+// images/PDFs are OCR'd in the background. Nothing is filed without the user confirming.
+const MAX_CLASSIFY_FILES = 150;   // a whole loan folder can hold many documents
+const CLASSIFY_EXT = /\.(pdf|jpe?g|png|webp|tiff?|bmp|gif|docx?|xlsx?|txt|csv|zip)$/i;
+const classifyUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: MAX_CLASSIFY_FILES },   // count cap only; no per-file size limit
+  fileFilter: (_req, file, cb) => {
+    const ok = ALLOWED_MIME.has(file.mimetype) || /zip|text\/plain|octet-stream/i.test(file.mimetype) || CLASSIFY_EXT.test(file.originalname);
+    cb(ok ? null : new Error('Unsupported file type.'), ok);
+  },
+});
+// a single uploaded "document list" (Excel/CSV/PDF/Word/scan) parsed into suggested pendency rows
+const PARSELIST_EXT = /\.(xlsx|csv|txt|pdf|docx|jpe?g|png|webp|tiff?|bmp|gif)$/i;
+const parseListUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const ok = ALLOWED_MIME.has(file.mimetype) || /sheet|excel|csv|text\/plain|officedocument|msword|octet-stream/i.test(file.mimetype) || PARSELIST_EXT.test(file.originalname);
+    cb(ok ? null : new Error('Unsupported file type.'), ok);
+  },
+});
+const safeParse = (s) => { try { return JSON.parse(s || '[]'); } catch { return []; } };
+const confBand = (c) => (c >= 0.62 ? 'high' : c >= 0.34 ? 'medium' : 'low');
+const stagingDTO = (r) => ({
+  staging_id: r.id, file_name: r.file_name, source: r.source,
+  suggested_canonical: r.suggested_canonical, suggested_doc_type: r.suggested_doc_type,
+  confidence: r.confidence, band: confBand(r.confidence || 0),
+  signals: safeParse(r.signals), readable: r.readable, reason: r.reason,
+});
+const stageToDisk = (buffer, originalname) => {
+  const name = `${randomUUID()}${extname(originalname || '').slice(0, 10)}`;
+  writeFileSync(join(UPLOAD_DIR, name), buffer);
+  return name;
+};
+const caseDocTypesOf = (caseId) => db.prepare('SELECT doc_type FROM documents WHERE case_id=?').all(caseId).map((r) => r.doc_type);
+
+// background OCR pass: read + classify the staged scans, updating their rows in place
+async function runOcrForBatch(batchId, caseId) {
+  const rows = db.prepare("SELECT * FROM document_staging WHERE batch_id=? AND reason='ocr_pending'").all(batchId);
+  for (const row of rows) {
+    const types = caseDocTypesOf(caseId);
+    try {
+      const text = await ocrBuffer(readFileSync(join(UPLOAD_DIR, row.file_path)), row.mime_type, row.file_name);
+      if (text && text.replace(/\s/g, '').length >= 20) {
+        const fields = extractFields(text).fields;
+        const cl = classify({ text, fields, filename: row.file_name, mime: row.mime_type });
+        const m = mapToChecklist(cl.type, types);
+        db.prepare('UPDATE document_staging SET suggested_canonical=?, suggested_doc_type=?, confidence=?, signals=?, readable=1, reason=NULL WHERE id=?')
+          .run(cl.type, m.doc_type, cl.confidence, JSON.stringify(cl.signals), row.id);
+      } else {
+        db.prepare("UPDATE document_staging SET suggested_canonical=?, suggested_doc_type=?, confidence=0, readable=0, reason='image' WHERE id=?")
+          .run(UNCLASSIFIED, mapToChecklist(UNCLASSIFIED, types).doc_type, row.id);
+      }
+    } catch {
+      db.prepare("UPDATE document_staging SET readable=0, reason='image' WHERE id=?").run(row.id);
+    }
+  }
+}
+
+// upload any files / a ZIP → classify each → stage for review (nothing filed yet)
+app.post('/api/cases/:id/documents/classify', (req, res) => {
+  classifyUpload.array('files', MAX_CLASSIFY_FILES)(req, res, async (err) => {
+    if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Each file must be 15 MB or less.' : err.message });
+    if (!req.files || !req.files.length) return res.status(400).json({ error: 'No files uploaded' });
+    const caseId = Number(req.params.id);
+    if (!db.prepare('SELECT id FROM cases WHERE id=?').get(caseId)) return res.status(404).json({ error: 'Case not found' });
+    const types = caseDocTypesOf(caseId);
+    const batchId = randomUUID();
+
+    const entries = [];
+    for (const f of req.files) {
+      const isZip = /zip/i.test(f.mimetype) || /\.zip$/i.test(f.originalname);
+      if (isZip) {
+        try { for (const z of readZip(f.buffer).files) entries.push({ buffer: z.data, name: z.name, mime: '', source: `zip:${basename(f.originalname)}` }); }
+        catch { /* unreadable zip — skip; loose files still process */ }
+      } else {
+        entries.push({ buffer: f.buffer, name: f.originalname, mime: f.mimetype, source: 'upload' });
+      }
+      if (entries.length >= MAX_CLASSIFY_FILES) break;
+    }
+    if (!entries.length) return res.status(400).json({ error: 'Nothing to classify (an empty or unreadable ZIP?).' });
+
+    const ins = db.prepare(`INSERT INTO document_staging
+      (batch_id,case_id,file_name,file_path,file_size,mime_type,source,suggested_canonical,suggested_doc_type,confidence,signals,readable,reason,uploaded_by,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    let anyOcr = false;
+    for (const e of entries) {
+      const rt = await readText(e.buffer, e.mime, e.name);
+      const stored = stageToDisk(e.buffer, e.name);
+      let canonical = UNCLASSIFIED, docType = null, conf = 0, signals = [], readable = 1, reason = null;
+      if (rt.ok && rt.text && rt.text.replace(/\s/g, '').length >= 20) {
+        const fields = extractFields(rt.text).fields;
+        const cl = classify({ text: rt.text, fields, filename: e.name, mime: e.mime });
+        const m = mapToChecklist(cl.type, types);
+        canonical = cl.type; docType = m.doc_type; conf = cl.confidence; signals = cl.signals;
+      } else if (rt.needsOcr && ocrAvailable()) {
+        reason = 'ocr_pending'; anyOcr = true;   // filled in by the background pass
+      } else {
+        readable = 0; reason = rt.reason || 'unreadable';
+        docType = mapToChecklist(UNCLASSIFIED, types).doc_type;
+      }
+      const displayName = (e.name || 'file').split(/[\\/]/).pop() || 'file';   // strip any folder prefix
+      ins.run(batchId, caseId, displayName, stored, e.buffer.length, e.mime || null, e.source, canonical, docType, conf, JSON.stringify(signals), readable, reason, req.user.uid, nowISO());
+    }
+
+    const items = db.prepare('SELECT * FROM document_staging WHERE batch_id=? ORDER BY id').all(batchId).map(stagingDTO);
+    res.json({ batch_id: batchId, items, ocr: anyOcr && ocrAvailable() });
+    if (anyOcr && ocrAvailable()) runOcrForBatch(batchId, caseId).catch((e) => console.error('ocr batch error', e.message));
+  });
+});
+
+// poll a batch while background OCR fills in suggestions
+app.get('/api/cases/:id/documents/staging/:batchId', (req, res) => {
+  const items = db.prepare('SELECT * FROM document_staging WHERE batch_id=? AND case_id=? ORDER BY id')
+    .all(req.params.batchId, Number(req.params.id)).map(stagingDTO);
+  res.json({ batch_id: req.params.batchId, items });
+});
+
+// cancel a batch — unlink the staged files + drop the rows
+app.delete('/api/cases/:id/documents/staging/:batchId', (req, res) => {
+  const rows = db.prepare('SELECT id,file_path FROM document_staging WHERE batch_id=? AND case_id=?').all(req.params.batchId, Number(req.params.id));
+  for (const r of rows) { try { unlinkSync(join(UPLOAD_DIR, r.file_path)); } catch {} }
+  db.prepare('DELETE FROM document_staging WHERE batch_id=? AND case_id=?').run(req.params.batchId, Number(req.params.id));
+  res.json({ ok: true, removed: rows.length });
+});
+
+// commit the user's confirmed classification: file each staged doc into its checklist row
+app.post('/api/cases/:id/documents/file-batch', (req, res) => {
+  const caseId = Number(req.params.id);
+  const { batch_id, decisions } = req.body || {};
+  if (!batch_id || !Array.isArray(decisions)) return res.status(400).json({ error: 'batch_id and decisions are required' });
+  const validLabels = new Set([...caseDocTypesOf(caseId), ...Object.values(TYPES).map((t) => t.label), UNCLASSIFIED_LABEL]);
+  const findRow = db.prepare('SELECT id FROM documents WHERE case_id=? AND doc_type=? COLLATE NOCASE');
+  const addRow = db.prepare("INSERT INTO documents (case_id,doc_type,mandatory,status) VALUES (?,?,0,'pending')");
+  const insFile = db.prepare('INSERT INTO document_files (document_id,case_id,file_name,file_path,file_size,mime_type,uploaded_by,uploaded_at) VALUES (?,?,?,?,?,?,?,?)');
+
+  let filed = 0, skipped = 0, created = 0;
+  try {
+    db.exec('BEGIN');
+    for (const d of decisions) {
+      const st = db.prepare('SELECT * FROM document_staging WHERE id=? AND batch_id=? AND case_id=?').get(Number(d.staging_id), batch_id, caseId);
+      if (!st) continue;
+      if (d.doc_type === '__SKIP__') {
+        try { unlinkSync(join(UPLOAD_DIR, st.file_path)); } catch {}
+        db.prepare('DELETE FROM document_staging WHERE id=?').run(st.id); skipped++; continue;
+      }
+      const label = (d.doc_type === '__UNCLASSIFIED__' || !d.doc_type) ? UNCLASSIFIED_LABEL : d.doc_type;
+      if (!validLabels.has(label)) { skipped++; continue; }           // reject arbitrary labels
+      const row = findRow.get(caseId, label);
+      const docId = row ? row.id : (created++, Number(addRow.run(caseId, label).lastInsertRowid));
+      insFile.run(docId, caseId, st.file_name, st.file_path, st.file_size, st.mime_type, req.user.uid, nowISO());
+      db.prepare("UPDATE documents SET status='received', received_at=COALESCE(received_at,?) WHERE id=? AND status='pending'").run(nowISO(), docId);
+      db.prepare('DELETE FROM document_staging WHERE id=?').run(st.id); filed++;
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    console.error('file-batch error', e.message);
+    return res.status(500).json({ error: 'Could not file the documents.' });
+  }
+  res.json({ ok: true, filed, skipped, rows_created: created });
+});
+
+// GC: clear staged files from batches abandoned (never confirmed/cancelled) for >6h.
+setInterval(() => {
+  try {
+    const cutoff = new Date(Date.now() - 6 * 3600 * 1000).toISOString();
+    const old = db.prepare('SELECT id,file_path FROM document_staging WHERE created_at < ?').all(cutoff);
+    for (const r of old) { try { unlinkSync(join(UPLOAD_DIR, r.file_path)); } catch {} }
+    if (old.length) { db.prepare('DELETE FROM document_staging WHERE created_at < ?').run(cutoff); console.log(`[gc] cleared ${old.length} stale staged file(s)`); }
+  } catch (e) { console.error('staging GC error', e.message); }
+}, 60 * 60 * 1000).unref?.();
 
 // ============================================================================
 //  Partner portal & document pendencies
@@ -688,6 +1023,40 @@ app.post('/api/partners/:id/reactivate', requirePerm(can.manageUsers), (req, res
   db.prepare('UPDATE partners SET active=1 WHERE id=?').run(id);
   db.prepare('UPDATE users SET active=1 WHERE partner_id=?').run(id);
   res.json({ ok: true });
+});
+
+// Admin: PERMANENTLY delete a partner firm and ALL its data (irreversible — unlike off-board,
+// which keeps pendencies/files for audit). Purges pendency files from disk + their rows, events,
+// pendencies, case shares, DSA acceptances, and every login. A deliberate, Admin-only data purge.
+app.delete('/api/partners/:id', requirePerm(can.manageUsers), (req, res) => {
+  const id = Number(req.params.id);
+  const p = db.prepare('SELECT id, name FROM partners WHERE id=?').get(id);
+  if (!p) return res.status(404).json({ error: 'Partner not found' });
+  db.exec('BEGIN');
+  try {
+    // 1. unlink this firm's pendency files from disk, then drop its pendency rows
+    for (const f of db.prepare('SELECT file_path FROM pendency_files WHERE pendency_id IN (SELECT id FROM pendencies WHERE partner_id=?)').all(id)) {
+      try { unlinkSync(join(UPLOAD_DIR, f.file_path)); } catch {}
+    }
+    db.prepare('DELETE FROM pendency_events WHERE pendency_id IN (SELECT id FROM pendencies WHERE partner_id=?)').run(id);
+    db.prepare('DELETE FROM pendency_files WHERE pendency_id IN (SELECT id FROM pendencies WHERE partner_id=?)').run(id);
+    db.prepare('DELETE FROM pendencies WHERE partner_id=?').run(id);
+    db.prepare('DELETE FROM case_partners WHERE partner_id=?').run(id);
+    db.prepare('DELETE FROM partner_agreements WHERE partner_id=?').run(id);
+    // 2. remove the firm's logins (null their references + drop notifications first, to satisfy FKs)
+    for (const { id: uid } of db.prepare('SELECT id FROM users WHERE partner_id=?').all(id)) {
+      db.prepare('UPDATE stage_history SET moved_by=NULL WHERE moved_by=?').run(uid);
+      db.prepare('UPDATE tasks SET owner_id=NULL WHERE owner_id=?').run(uid);
+      db.prepare('UPDATE queries SET responsible_id=NULL WHERE responsible_id=?').run(uid);
+      db.prepare('UPDATE documents SET uploaded_by=NULL WHERE uploaded_by=?').run(uid);
+      db.prepare('UPDATE pendency_files SET uploaded_by=NULL WHERE uploaded_by=?').run(uid);
+      db.prepare('DELETE FROM notifications WHERE user_id=?').run(uid);
+    }
+    db.prepare('DELETE FROM users WHERE partner_id=?').run(id);
+    db.prepare('DELETE FROM partners WHERE id=?').run(id);
+    db.exec('COMMIT');
+    res.json({ ok: true, deleted: id });
+  } catch (e) { db.exec('ROLLBACK'); return res.status(500).json({ error: 'Delete failed' }); }
 });
 
 // ---- Admin: partner onboarding (create firm + logins) ----
@@ -883,6 +1252,93 @@ app.post('/api/partner/pendencies', requirePartner, requireAgreement, (req, res)
   res.status(201).json(fullPendency(db.prepare('SELECT * FROM pendencies WHERE id=?').get(newId)));
 });
 
+// raise MANY pendencies on one shared case in a single submission (bulk raise from the portal)
+app.post('/api/partner/pendencies/bulk', requirePartner, requireAgreement, (req, res) => {
+  const pid = partnerIdOf(req);
+  const { case_id, items } = req.body || {};
+  const caseId = Number(case_id);
+  if (!db.prepare('SELECT id FROM case_partners WHERE case_id=? AND partner_id=?').get(caseId, pid)) {
+    return res.status(403).json({ error: 'This case is not shared with you.' });
+  }
+  // keep only rows with a real title; cap the batch
+  const clean = (Array.isArray(items) ? items : [])
+    .map((it) => ({ title: String((it || {}).title || '').trim(), description: String((it || {}).description || '').trim(), due_date: (it || {}).due_date }))
+    .filter((it) => it.title)
+    .slice(0, 25);
+  if (!clean.length) return res.status(400).json({ error: 'Add at least one document request.' });
+
+  const toDue = (due) => {
+    if (!due) return null;
+    const d = new Date(String(due).length <= 10 ? `${due}T23:59:59` : due);
+    return isNaN(d.getTime()) ? null : d.toISOString();
+  };
+  const ins = db.prepare(`INSERT INTO pendencies (case_id,partner_id,title,description,due_date,status,raised_by,raised_at,updated_at)
+                          VALUES (?,?,?,?,?,'open',?,?,?)`);
+  const createdIds = [];
+  try {
+    db.exec('BEGIN');
+    for (const it of clean) {
+      const info = ins.run(caseId, pid, it.title, it.description || null, toDue(it.due_date), req.user.uid, nowISO(), nowISO());
+      const newId = Number(info.lastInsertRowid);
+      createdIds.push(newId);
+      logPendencyEvent(newId, caseId, 'raised', null, req.user.name, 'partner');
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); return res.status(500).json({ error: 'Could not raise the pendencies.' }); }
+
+  // one consolidated notification for staff, rather than one per document
+  const partnerName = (db.prepare('SELECT name FROM partners WHERE id=?').get(pid) || {}).name || 'A partner';
+  const code = (db.prepare('SELECT code FROM cases WHERE id=?').get(caseId) || {}).code || '';
+  const n = createdIds.length;
+  let titleList = clean.map((it) => it.title).join(', ');
+  if (titleList.length > 180) titleList = titleList.slice(0, 177) + '…';
+  notifyStaff(caseId, { type: 'pendency_raised', severity: 'warning', title: `🤝 ${n} new pendenc${n === 1 ? 'y' : 'ies'} on ${code}`, body: `${partnerName} requested ${n} document${n === 1 ? '' : 's'} on ${code}: ${titleList}. Upload them in the case Pendencies tab.` });
+
+  const created = createdIds.map((id) => fullPendency(db.prepare('SELECT * FROM pendencies WHERE id=?').get(id)));
+  res.status(201).json({ created, count: n });
+});
+
+// parse an uploaded document-list file (Excel/CSV/PDF/Word/scan) into SUGGESTED rows for the
+// Raise modal. Read-only: it never raises anything — the partner reviews + confirms, then /bulk.
+app.post('/api/partner/pendencies/parse-list', requirePartner, requireAgreement, (req, res) => {
+  parseListUpload.array('files', 1)(req, res, async (err) => {
+    if (err) return res.status(400).json({ error: err.message || 'Could not read the file.' });
+    const f = (req.files || [])[0];
+    if (!f) return res.status(400).json({ error: 'No file uploaded.' });
+    const name = f.originalname || 'list';
+    const ext = (name.match(/\.([a-z0-9]+)$/i) || [, ''])[1].toLowerCase();
+    const mime = f.mimetype || '';
+    try {
+      let items = [];
+      if (ext === 'xlsx' || /sheet/i.test(mime)) {
+        items = xlsxRows(f.buffer);
+      } else if (ext === 'docx' || /wordprocessingml/i.test(mime)) {
+        items = docxText(f.buffer);
+      } else if (ext === 'csv') {
+        items = csvToItems(f.buffer.toString('utf8'));
+      } else if (ext === 'xls' || ext === 'doc') {
+        return res.status(400).json({ error: 'Old .xls/.doc isn’t supported — save the list as .xlsx, CSV or PDF.' });
+      } else {
+        // pdf / txt / image → text (with OCR for scans), then line-parse
+        const rt = await readText(f.buffer, mime, name);
+        if (rt.ok && rt.text) {
+          items = textToItems(rt.text);
+        } else if (rt.needsOcr) {
+          if (!ocrAvailable()) return res.status(422).json({ error: 'That looks scanned and on-device OCR isn’t set up — type the list, or upload Excel/CSV/a text PDF.', needsOcr: true });
+          const text = await ocrBuffer(f.buffer, mime, name);
+          items = textToItems(text || '');
+        } else {
+          return res.status(422).json({ error: 'Couldn’t read that file — try Excel, CSV, a text PDF, or Word.' });
+        }
+      }
+      const note = items.length ? undefined : 'Couldn’t find a document list in that file — add the rows manually.';
+      res.json({ items, count: items.length, source: name, note });
+    } catch (e) {
+      res.status(500).json({ error: 'Could not parse the list.' });
+    }
+  });
+});
+
 // fetch a pendency ONLY if it belongs to this partner AND its case is still shared with them
 const partnerPendency = (req, id) => {
   const pid = partnerIdOf(req);
@@ -928,6 +1384,30 @@ app.post('/api/partner/pendencies/:id/reject', requirePartner, requireAgreement,
   logPendencyEvent(pe.id, pe.case_id, 'rejected', reason, req.user.name, 'partner');
   notifyStaff(pe.case_id, { type: 'pendency_rejected', severity: 'warning', title: `↩️ Pendency rejected: ${pe.title}`, body: `Reason: ${reason}. Please re-upload.` });
   res.json({ ok: true });
+});
+
+// delete a pendency the partner raised — only while it's on FinAxis's side (open/rejected), so
+// nothing awaiting the partner's review (submitted) or already completed (accepted) is discarded.
+app.delete('/api/partner/pendencies/:id', requirePartner, requireAgreement, (req, res) => {
+  const pe = partnerPendency(req, req.params.id);
+  if (!pe) return res.status(404).json({ error: 'Pendency not found' });
+  if (pe.status !== 'open' && pe.status !== 'rejected') {
+    return res.status(400).json({ error: 'You can only delete open or rejected requests — accept or reject a submitted one first.' });
+  }
+  try {
+    db.exec('BEGIN');
+    for (const f of db.prepare('SELECT file_path FROM pendency_files WHERE pendency_id=?').all(pe.id)) {
+      try { unlinkSync(join(UPLOAD_DIR, f.file_path)); } catch {}
+    }
+    db.prepare('DELETE FROM pendency_files WHERE pendency_id=?').run(pe.id);
+    db.prepare('DELETE FROM pendency_events WHERE pendency_id=?').run(pe.id);
+    db.prepare('DELETE FROM pendencies WHERE id=?').run(pe.id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); return res.status(500).json({ error: 'Could not delete the request.' }); }
+  const partnerName = (db.prepare('SELECT name FROM partners WHERE id=?').get(pe.partner_id) || {}).name || 'A partner';
+  const code = (db.prepare('SELECT code FROM cases WHERE id=?').get(pe.case_id) || {}).code || '';
+  notifyStaff(pe.case_id, { type: 'pendency_withdrawn', severity: 'info', title: `🗑 Partner withdrew: ${pe.title}`, body: `${partnerName} deleted the request "${pe.title}" on ${code}.` });
+  res.json({ ok: true, deleted: pe.id });
 });
 
 // Pack pendency_files rows into a zip buffer (current files only — callers pre-filter
@@ -1270,6 +1750,8 @@ app.delete('/api/clients/:id', (req, res) => {
       db.prepare('DELETE FROM document_files WHERE case_id=?').run(cid);
       db.prepare('DELETE FROM tasks WHERE case_id=?').run(cid);
       db.prepare('DELETE FROM queries WHERE case_id=?').run(cid);
+      db.prepare('DELETE FROM upload_link_docs WHERE link_id IN (SELECT id FROM upload_links WHERE case_id=?)').run(cid);
+      db.prepare('DELETE FROM upload_links WHERE case_id=?').run(cid);
       db.prepare('DELETE FROM documents WHERE case_id=?').run(cid);
       db.prepare('DELETE FROM stage_history WHERE case_id=?').run(cid);
       db.prepare('DELETE FROM notifications WHERE case_id=?').run(cid);

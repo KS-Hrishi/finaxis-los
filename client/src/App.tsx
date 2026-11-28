@@ -7,6 +7,7 @@ import { NotificationBell } from './Notifications';
 import { ChangePasswordModal } from './ChangePassword';
 import { api } from './api';
 import Login from './pages/Login';
+import UploadPortal from './pages/UploadPortal';
 import Dashboard from './pages/Dashboard';
 import Cases from './pages/Cases';
 import Kanban from './pages/Kanban';
@@ -217,9 +218,11 @@ function Gate() {
 export default function App() {
   return (
     <ToastProvider>
-      <AuthProvider>
-        <Gate />
-      </AuthProvider>
+      <Routes>
+        {/* Public, no-login client upload portal — sits outside AuthProvider/StoreProvider. */}
+        <Route path="/upload/:token" element={<UploadPortal />} />
+        <Route path="*" element={<AuthProvider><Gate /></AuthProvider>} />
+      </Routes>
     </ToastProvider>
   );
 }

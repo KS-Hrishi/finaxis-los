@@ -9,6 +9,7 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "backup": "node src/scripts/backup.js",
+    "fetch-ocr-assets": "node src/scripts/fetch-ocr-assets.js",
     "set-user": "node src/scripts/set-user.js",
     "set-partner-user": "node src/scripts/set-partner-user.js",
     "service:install": "node src/scripts/service-install.js",
@@ -20,6 +21,7 @@
     "multer": "^2.2.0",
     "node-windows": "^1.0.0-beta.8",
     "nodemailer": "^9.0.3",
-    "pdfjs-dist": "^4.10.38"
+    "pdfjs-dist": "^4.10.38",
+    "tesseract.js": "^7.0.0"
   }
 }

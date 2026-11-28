@@ -3,6 +3,7 @@ server/data/*.db
 server/data/*.db-*
 server/data/uploads/
 server/backups/
+server/ocr-assets/
 client/dist/
 .env
 server/.env

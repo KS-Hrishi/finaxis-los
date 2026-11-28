@@ -108,6 +108,15 @@ function PartnersAdmin() {
     try { await api.post(`/partners/${p.id}/reactivate`, {}); await load(); success(`${p.name} reactivated`); }
     catch (e: any) { error(e.message); }
   };
+  const del = async (p: any) => {
+    const ok = await confirm({
+      message: `Permanently delete ${p.name}?\n\nThis erases the firm, its ${p.users} login(s), all case shares, and every pendency, document and timeline entry (${p.pendencies} pendenc${p.pendencies === 1 ? 'y' : 'ies'}) — including files on disk. This CANNOT be undone. To keep records for audit, use Off-board instead.`,
+      confirmLabel: 'Delete permanently', danger: true,
+    });
+    if (!ok) return;
+    try { await api.del(`/partners/${p.id}`); await load(); success(`${p.name} deleted`); }
+    catch (e: any) { error(e.message); }
+  };
 
   if (!rows) return null;
   return (
@@ -137,7 +146,8 @@ function PartnersAdmin() {
                   <button className="btn btn-sm" onClick={() => setManaging(p)}>Users</button>{' '}
                   {p.active
                     ? <button className="btn btn-sm btn-danger" onClick={() => offboard(p)}>Off-board</button>
-                    : <button className="btn btn-sm" onClick={() => reactivate(p)}>Reactivate</button>}
+                    : <button className="btn btn-sm" onClick={() => reactivate(p)}>Reactivate</button>}{' '}
+                  <button className="btn btn-sm btn-danger" onClick={() => del(p)}>Delete</button>
                 </td>
               </tr>
             ))}
