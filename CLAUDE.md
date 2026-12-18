@@ -18,6 +18,9 @@ doesn't need.
 ```bash
 npm run install:all   # root + server + client
 npm run dev           # DEV: Vite :5173 (HMR) + API :4000 (node --watch)  ← use :5173
+                      #      FAILS while the FinaxisLOS service holds :4000 — use dev:safe
+npm run dev:safe      # DEV alongside the live app: API :4001 + UI :5173, OWN dev-data/ DB
+                      #      (--live-data = real DB · --port N = another port)
 npm run build         # build client into client/dist
 npm start             # PROD: single Node process serves API + UI on :4000
 npm run backup        # DB snapshot + mirror uploads (see Backups)
@@ -27,6 +30,20 @@ npm run seed          # ⚠️ DEMO ONLY — wipes ALL data. Never run in produc
 **Gotcha that bites everyone:** in production (`npm start`) the server serves the *pre-built*
 `client/dist`. Editing `client/src` changes nothing until `npm run build`. Ctrl+F5 won't help —
 it's not a cache issue. Use `npm run dev` + **:5173** while developing.
+
+**Port 4000 belongs to the `FinaxisLOS` service now**, so `npm start` *and* `npm run dev` both die
+with `EADDRINUSE` (it's the dev script's SERVER half that clashes — Vite is fine). Either
+`Stop-Service finaxislos.exe` (admin) first, or use **`npm run dev:safe`**
+(`scripts/dev-safe.mjs`): API on :4001, UI on :5173, its own throwaway `dev-data/` database, and
+the live app keeps serving staff on :4000 throughout. First run on an empty dev DB auto-creates
+`dev@finaxis.co.in` / `dev1234` (dev database only — never the live one).
+
+⚠️ **`VITE_API_BASE` is baked into the bundle at build time.** `client/.env.local` held an
+ASP.NET override (`http://localhost:5175/api`) that would have shipped into production — it was
+**deleted on 18 Dec 2026**, so `api.ts` now falls back to `/api` (Vite proxy in dev, same origin in
+prod) and a plain `npm run build` is safe again. If anyone re-adds that file, remember it feeds the
+build too: use `VITE_API_BASE= npm run build`. `dev:safe` is immune either way — it sets the
+variable in the environment, which Vite gives priority over `.env.local` (verified via `loadEnv`).
 
 Server-side scripts (`cd server`):
 ```bash
@@ -84,7 +101,17 @@ client/src/
   pages/          One file per screen
 ```
 
-**Data:** `server/data/app.db` (SQLite, WAL) + `server/data/uploads/` (attachments).
+**Data:** `app.db` (SQLite, WAL) + `uploads/` (attachments), both under one root. `db.js` owns
+that root and exports it: `DATA_DIR` (env `DATA_DIR`, default `server/data`), `UPLOAD_DIR` and
+`DB_PATH`. **On this machine the data was moved out of the code folder on 18 Dec 2026 —
+`DATA_DIR=C:/FinAxisLOS/data` in `server/.env`, and `server/data/` no longer exists.** Deployment
+now copies code only. ⚠️ Do **not** point `DATA_DIR` at `C:\FinAxisData` — that is the team's own
+manual document folder and already contains an `Uploads/` directory that would collide with the
+app's (Windows paths are case-insensitive). **Never re-derive these paths** — `index.js` and `scripts/backup.js` import them, which
+is why `db.js` imports `./config.js` itself (the CLI scripts don't load `.env` otherwise, and would
+silently read a different folder from the server). Boot **exits 1** if the folder is unwritable.
+⚠️ `DATA_DIR` must be a local disk: SQLite over SMB or inside a synced folder (OneDrive) corrupts
+WAL. A NAS is `BACKUP_DIR`, never this.
 Tables: `users, stages, clients, promoters, cases, stage_history, documents, queries, tasks,
 notifications, financials, document_files`.
 
@@ -286,8 +313,9 @@ generated Credit Note / CMA / Project Report · toast + confirm system ·
 KYC autofill from PDF text layer (Phase 1 — text PDFs only, no OCR yet) ·
 per-case Document Register (printable) · download-all-documents ZIP (hand-rolled `zip.js`) ·
 storage indicator on Reports · **Partner Portal & document pendencies** (see below) ·
-**Smart document intake** — auto-classify uploads/ZIP into checklist folders + offline OCR (see below) ·
-**Client upload links** — no-login tokenized link for clients to upload into the checklist (see below).
+**Bulk document upload** — files/folder/ZIP staged for one-screen filing into checklist folders (see below) ·
+**Client upload links** — no-login tokenized link for clients to upload into the checklist (see below) ·
+**One Pager** — lender-facing borrower brief: a 4th generated document + a "📄 One Pager" case tab for data entry + a standalone sidebar **One Pager Generator** that needs no case + an **importer** that parses the firm's existing One Pager .docx into the datasets, suggest-then-confirm, keeping the Word file viewable (see below).
 
 ## Partner Portal & document pendencies
 
@@ -376,57 +404,45 @@ partner reviews and **accepts/rejects (with reason)**. Replaces WhatsApp/email d
 - **2FA deferred** (Phase 2, per product call) — external logins currently rely on scoping +
   rate-limiting. Audit-log + 2FA are the recommended next hardening.
 
-## Smart document intake (auto-classification)
+## Bulk document upload (ex "Smart document intake")
 
-Staff open a case → **Documents tab → "⬆ Upload & auto-sort"** → drop any files (PDF/image/Word/
+Staff open a case → **Documents tab → "⬆ Bulk upload"** → drop any files (PDF/image/Word/
 Excel/txt), a **ZIP**, or **a whole folder** (drag a folder, or "choose a whole folder" →
-`webkitdirectory` input; dropped folders are walked recursively via `webkitGetAsEntry`) → the system
-recognises each document's type and suggests which checklist "folder" (`doc_type` row) it belongs to;
-the user reviews/corrects in a modal, then files them. **Nothing auto-files** (suggest-then-confirm)
-and **no file is ever dropped**. Client-side, non-document files (videos, hidden/junk) are filtered out
-before upload and a batch is capped at `MAX_CLASSIFY_FILES` (150).
+`webkitdirectory` input; dropped folders are walked recursively via `webkitGetAsEntry`) → every file
+is staged and listed in a review modal where the user **assigns each one to a checklist "folder"**
+(`doc_type` row) — a "put all unassigned files into…" select does it in bulk — then files them.
+**Nothing is filed until confirmed** and **no file is ever dropped**. Client-side, non-document files
+(videos, hidden/junk) are filtered out before upload and a batch is capped at `MAX_CLASSIFY_FILES` (150).
 
-- **`classify.js`** — a pure heuristic classifier: keyword + identifier + filename signals →
-  a canonical type (GST returns, GST cert, ITR, Audited/Provisional financials, Bank statements, CMA,
-  PAN, Aadhaar, COI, MOA/AOA, Board resolution, ROC, Udyam, KYC, …) with a confidence. It reuses
-  `extract.js` identifiers (keyword hits dominate; a lone GSTIN can't flip GST-cert vs GST-returns).
-  Three on-prem accuracy levers (no new deps, nothing leaves the office): (1) **path/filename signal**
-  — a type's `tokens` matched word-start against the lowercased filename *or folder path* (folder
-  uploads carry the relative path into the name) adds a strong weight, so `Bank Statements/apr.pdf`
-  classifies even with thin text; (2) **title/head weighting** — a keyword that also appears in
-  `text.slice(0,800)` gets a bonus, so a type keyword buried in a deep annexure scores less than one in
-  the document title; (3) **disambiguation `not:` rules + Indian-doc synonyms** — e.g. "registration
-  certificate" alone no longer wins GST-cert (needs GSTIN/REG-06/GST context), a 26AS routes to ITR not
-  PAN, Shop-&-Establishment routes to Udyam/trade-licence. Floor still routes genuinely ambiguous docs
-  to "Needs review". `mapToChecklist()` maps the type to one of the case's existing `doc_type` rows
-  (word-start token match — *not* substring, so "pan" ≠ "comPANy"), else proposes the standard label as
-  a **new row auto-created on confirm** (the checklist self-populates).
+⚠️ **Auto-classification was REMOVED on user request** (Dec 2026, "not 100% accurate") — the endpoint
+no longer reads/classifies content, queues no OCR, and stages everything unassigned. `classify.js`
+remains only for its `TYPES` canonical labels + `UNCLASSIFIED_LABEL` (used by the file-batch label
+allowlist); `classify()`/`mapToChecklist()` are no longer called. Don't re-add guessing without asking.
+
 - **`unzip.js`** — hand-rolled ZIP reader (`node:zlib` `inflateRawSync`; STORE + DEFLATE) with
   zip-bomb caps (≤60 entries, ≤15 MB/entry, ≤150 MB total, no nested zips). Counterpart to `zip.js`.
-- **`extract.js`** — adds `readText()` (PDF via `pdfText`, txt via `plainText`; flags `needsOcr` for
-  images/scans) + a **masked** Aadhaar signal (never store/surface the full number — PII).
-- **`ocr.js`** — offline OCR via **`tesseract.js`** (English, WASM, fully on-prem, no network). Images
-  OCR directly; scanned PDFs have their embedded DCTDecode (JPEG) page images pulled from the PDF
-  stream (no native canvas). OCR text is a **classification signal only** (keywords, not perfect text),
-  so moderate accuracy is fine. One shared worker, terminated on idle.
-  ⚠️ **Setup:** `cd server && npm run fetch-ocr-assets` once downloads the ~10 MB English model into
-  `server/ocr-assets/` (**gitignored**); OCR is offline thereafter. **Without it the app runs fine —
-  scans just land in "Needs review".** `ocrAvailable()` gates it.
+- **`ocr.js`** (tesseract.js, offline) + `extract.js readText()` now serve only the **partner
+  pendency list parser** (`pendencylist.js`) and KYC autofill — no longer part of document intake.
 - **Staging model:** `document_staging` table — each uploaded/zip file is written to `uploads/` (UUID
   name) immediately, so **"confirm" is a pure DB move** (insert `document_files` + flip
   `pending→received` + delete the staging row — no byte copy, no re-upload; ZIP entries work the same).
-  Scans stage as `reason='ocr_pending'` and a **fire-and-forget in-process OCR pass** fills them in;
-  the modal polls and live-updates ("Reading…" → a type).
+  The suggestion columns (`suggested_*`, `confidence`, `signals`) are now written as empty defaults.
+  ⚠️ **`classifyUpload` must stay `diskStorage`.** It was `memoryStorage` with a 150-file cap and no
+  size limit: a measured 150 × 10 MB batch peaked at **3.1 GB RSS** (vs **139 MB** streaming), and an
+  OOM kills the one process serving both API and UI. Only ZIP entries are buffered — one archive at a
+  time, bounded by `readZip`'s caps. The archive itself, and anything past the cap, is unlinked after
+  staging (`keep` set), and any early exit unlinks what multer already wrote — a failed batch must
+  leave **no** orphan on disk. There is deliberately still **no per-file size limit** (removed on
+  request; the largest genuine document on disk is ~79 MB), so don't "restore" one.
 - **Endpoints** (staff-only, under the case, all `requireAuth`): `POST /api/cases/:id/documents/classify`
-  (memory multer + its own wider MIME filter incl. zip/txt — the manual-attach `ALLOWED_MIME` stays
-  strict), `GET`/`DELETE /api/cases/:id/documents/staging/:batchId` (poll / cancel),
-  `POST /api/cases/:id/documents/file-batch` (commit; validates labels against case rows + canonical
-  set; `__SKIP__`/`__UNCLASSIFIED__` handled). Orphan batches GC'd after 6 h (`setInterval` in
-  `index.js`); case-delete clears staging.
-- **UI:** `client/src/DocumentTriage.tsx` (modal — drop-zone → review table with confidence chips, zip
-  badges, a per-row folder `<select>`); button wired into the `Documents` component in `CaseDetail.tsx`.
-- **Deferred:** `.docx`/`.xlsx` text (reuse `unzip.js` + XML), Hindi OCR, and **general intake** (detect
-  which client/case by matching PAN/entity name — a case-less drop-zone).
+  (name kept for compatibility; **disk-streaming** multer + its own wider MIME filter incl. zip/txt —
+  the manual-attach `ALLOWED_MIME` stays strict), `GET`/`DELETE /api/cases/:id/documents/staging/:batchId`
+  (list / cancel), `POST /api/cases/:id/documents/file-batch` (commit; validates labels against case
+  rows + canonical set; `__SKIP__`/`__UNCLASSIFIED__` handled). Orphan batches GC'd after 6 h
+  (`setInterval` in `index.js`); case-delete clears staging.
+- **UI:** `client/src/DocumentTriage.tsx` (modal — drop-zone → table of files with zip badges, a
+  per-row folder `<select>` + the assign-all select); button wired into the `Documents` component
+  in `CaseDetail.tsx`.
 
 ## Client upload links (no-login magic link)
 
@@ -459,10 +475,111 @@ link-based.
   Link URL uses `APP_URL` (server) but the staff modal builds it from `window.location.origin` so it
   works without `APP_URL` set. Firm name = `FIRM_NAME` env (default "FinAxis Wealth & Finance").
 
+## One Pager (lender-facing borrower brief)
+
+The brief FinAxis sends a bank with a proposal (modelled on the firm's UNIQUO Word sample):
+Brief Profile · Key Financial Profile (multi-FY) · month-wise GSTR-3B turnover · collateral ·
+top-5 buyers/suppliers · existing loan obligations · credit-bureau summary. Fully data-driven —
+**staff enter every figure in the app**; growth %, top-5 % and all totals are derived, never typed.
+
+- **Data entry = the "📄 One Pager" case tab** (`client/src/OnePagerData.tsx`, wired in
+  `CaseDetail.tsx` tabs): a 🖨 View/Print link, a **Brief Profile card** editing every particular of
+  the document's Brief Profile table (name/constitution/address/incorp_date/current_banker from the
+  client record + the One Pager columns `business_nature`, `operating_account`,
+  `loan_requirement` — all in `CLIENT_FIELDS`; `incorp_date` was added to the allowlist for this),
+  a Promoters card (reuses `PromoterEditor`), and five editable tables. GST entry is per-FY (12 fiscal months Apr→Mar);
+  bureau rows offer the four standard bureaus.
+- **Tables** (`db.js`, all client-scoped like `financials`): `gst_turnover`
+  (UNIQUE client+fy+fiscal_month, 1=Apr…12=Mar; POST upserts on duplicate), `collaterals`
+  (value_low/value_high renders a range), `trade_parties` (kind=buyer|supplier; doc shows top 5 by
+  outstanding), `loan_obligations`, `bureau_reports`.
+- **Credit bureau is per person**: `bureau_reports.promoter_id` (plain INTEGER, nullable) links each
+  report to a promoter/proprietor — the documents (HTML + Word) print **one bureau table per
+  promoter** with the name as a sub-heading, like the firm's template; unlinked rows get an
+  unlabelled table (printed first in the Word export so the importer keeps them person-less). The
+  entry card's Person dropdown offers **promoters only** (single source of truth; prompts to add
+  promoters first). The importer reads the name line above each bureau table (`personAbove`) and
+  apply matches it to a promoter by name, **creating one if new**; promoter delete nulls the link
+  (reports are kept, unassigned).
+- **Two bureau dates, deliberately distinct**: `bureau_reports.report_date` is **when the report was
+  pulled** (the "as on" date a lender judges staleness by — staff-entered, mirrors
+  `trade_parties.as_on`); `created_at` is when it was keyed into the app. Both print on the document
+  as one muted line **under** the person's name — `Report as on dd/mm/yyyy · Recorded dd/mm/yyyy` —
+  never inside the name paragraph, because that line is what `personAbove` reads. In the entry card
+  the date is set **once per person** via a date input in the group header (`GroupBy.headerField`
+  writes it to every row of that group, since all four bureaus are pulled the same day), so it is
+  **not** a repeated column; it stays editable per row in the form. `report_date` is the one
+  `DATE_FIELDS` member — `''` is stored as NULL (the older `as_on`/`start_date` keep legacy text
+  behaviour). ⚠️ `onepagerdocx.js` and `onepagerimport.js` must stay in sync: `personAbove` skips
+  any `as on`/`recorded` line (parsing the date out of it) and judges section headings **by words,
+  not by a leading number**, so a promoter genuinely named "1. Deepak Mitra" is matched instead of
+  being dropped as a heading — that bug silently unassigned every numbered name on re-import.
+- **Endpoints** (`index.js`, generated from the `ONE_PAGER_SETS` array, financials pattern):
+  `GET/POST /api/clients/:id/<set>` + `PATCH/DELETE /api/<set>/:id` for gst-turnover, collaterals,
+  trade-parties, loan-obligations, bureau-reports — each with a field allowlist.
+- **Document**: type `one-pager` on `GET /api/cases/:id/document/:type` (adds the five datasets to
+  the payload via the shared `onePagerData()` helper); rendered by `<OnePager>` in `CaseDocument.tsx`
+  beside Credit Note/CMA/Project Report. Brief Profile + Key Financial Profile auto-fill from
+  clients/promoters/cases/financials (growth % from `buildCma`). Empty datasets render as formatted
+  empty tables with a screen-only (`no-print`) hint. GST prints the two most recent FYs side by
+  side, blank months as "Nil". The One Pager popup from `FinancialsEditor` (`variant="onepager"`)
+  shows only the Key Financial Profile fields; the Overview tab keeps the full CMA set.
+- **Import from existing One Pager (.docx)** — "⬆ Import from .docx" on the One Pager data screen
+  (case tab + sidebar tool). Staff upload the firm's standard One Pager Word file (the UNIQUO-style
+  template); **`server/src/onepagerimport.js`** (pure; reuses `unzip.js`, no new dep) walks
+  `word/document.xml` and recognises each table **by its header row, not position** (Brief Profile /
+  Key Financial Profile / GST months / Collateral / Top 5 Buyers & Suppliers / Loans / Bureaus) into
+  the stored datasets. **Suggest-then-confirm**: `POST /api/clients/:id/one-pager/import` returns
+  suggestions only (nothing written); `client/src/OnePagerImport.tsx` shows every value editable with
+  per-section include checkboxes; `POST /api/clients/:id/one-pager/apply` writes the confirmed payload
+  in one transaction (profile merges non-empty fields only, promoter matched by name, financials
+  replace per-FY, GST upserts, list sections replace — so re-import never duplicates). Derived figures
+  (growth %, % of Top 5, totals) are **never imported**; "Nil" → 0 but "–"/blank → absent (never
+  invent a figure); multi-FY headers carry the kind ("FY 2022-23 (Audited)" → `kind='audited'`).
+  PDFs/scans are rejected with a clear "upload the .docx" message. **The uploaded Word file is kept**:
+  `one_pager_files` table (UUID name in uploads/), shown as a "Source documents" card with
+  download/delete (`GET /api/clients/:id/one-pager/files`, `GET`/`DELETE /api/one-pager-files/:id`);
+  client delete also purges these from disk. Sample templates to test against live in `docs/`
+  (UNIQUO / Rishabh Polyhouse / HRS Enterprises `.docx`).
+- **Standalone generator (no case)** — sidebar "One Pager" (`/one-pager`, `pages/OnePagerTool.tsx`):
+  pick a client (or **+ New client** via the case-less `POST /api/clients`, `can.create`-gated) and
+  the same `OnePagerData` editor mounts (selection survives in `?client=ID`). With no case there's
+  no loan-requirement source, so a third profile field `clients.loan_requirement` (free text, in
+  `CLIENT_FIELDS`) appears only in standalone mode. The document comes from
+  `GET /api/clients/:id/document/one-pager` → route `/clients/:id/document/one-pager`
+  (`CaseDocument` with a `standalone` prop: no doc-type tab strip, no case code/amount, loanReq
+  falls back to `cl.loan_requirement`); the payload carries a case-shaped shell (`case.id = null`)
+  so `<OnePager>` renders unchanged. All data is client-scoped, so it carries over if the client
+  later gets a real case (whose case doc then composes the loan requirement from the case fields).
+  The tool page has a **search box** (filters the client dropdown AND the "in progress" list by
+  name/industry/constitution; the picked client is never hidden) and the in-progress list shows all
+  clients with One Pager data (section chips) with Open / **⬇ Word** / 🖨 Print per row.
+- **Word (.docx) export** — `GET /api/clients/:id/one-pager.docx` (+`?case=ID` to compose the
+  loan-requirement line from that case) renders the One Pager as a real, editable Word file via
+  **`server/src/onepagerdocx.js`** (hand-rolled WordprocessingML zipped with `zip.js` — no new dep),
+  so a manually-filled One Pager yields a Word doc just like imported ones keep their source.
+  Tables use the exact header rows `onepagerimport.js` recognises, so a generated file
+  **round-trips through "Import from .docx"** (keep the two modules in sync when changing either).
+  Derived figures (growth %, % of Top 5, totals) are computed from stored data; missing values are
+  blank (never "—", which the importer would keep as text); collateral prints in ₹ Cr, GST missing
+  months print "Nil" per the firm template. Buttons: "⬇ Word" on each One Pager tool row and on the
+  `OnePagerData` header (passes `?case=` when mounted on a case tab).
+
 ## Not built yet
 
-- **Deployment to the 24/7 machine + Tailscale** (hardware not purchased yet — runbook is in
-  `DEPLOYMENT.md`, but note it still describes SMTP and needs updating for Graph)
+- **Deployment to dedicated 24/7 hardware** (not purchased yet — runbook in `DEPLOYMENT.md`).
+  On the current machine this is **done**: the app runs as the **`FinaxisLOS` Windows service**
+  (installed 18 Dec 2026 — service id `finaxislos.exe`, LocalSystem, StartMode **Auto**, binary +
+  logs in `server/src/daemon/`, gitignored). Auto-starts on boot, and the node-windows wrapper
+  restarts the app if it dies (verified: killed the worker, back in ~4s). It replaced a
+  hand-started `node` process that **was found dead on 18 Dec** with Funnel still pointing at the
+  port — that outage is why the service went in.
+  ⚠️ It runs as **LocalSystem**, so an ordinary shell cannot stop it, and **`npm start` fails with
+  EADDRINUSE while it is running** — `Stop-Service finaxislos.exe` (admin) first. Manage via
+  `Start/Stop/Restart-Service finaxislos.exe` or `services.msc`; remove with
+  `cd server && npm run service:uninstall` (admin). **Restart it after every server-side change.**
+  Access is **Tailnet + Funnel only, no custom domain** (decided Dec 2026) —
+  `https://finaxis-los.tail4e8503.ts.net`, already in `APP_URL`.
 - **Field-level audit trail** — only stage transitions are logged; edits to client financials
   aren't recorded. Spec asked for full change history. **This is the last real spec gap.**
 - **KYC autofill Phase 2 (OCR for scanned images)** — Phase 1 handles text PDFs only. Phase 2
@@ -492,7 +609,8 @@ link-based.
 - `docs/video-scripts.md` — click-by-click scripts for 6 training-video clips + a live-session
   agenda. Note it warns not to film until the app is on the office server (the URL is on screen).
 - `README.md` — setup, features, roles/permissions table
-- `DEPLOYMENT.md` — Tailscale + Windows service + backup runbook (⚠️ SMTP section is stale)
+- `DEPLOYMENT.md` — Tailscale/Funnel + Windows service + data folder, NAS backup & restore drill,
+  and the archive-an-old-case procedure
 - `docs/WC-Loan-Case-Management-System.md` — the original 12-section business design spec
   (workflow map, SOP, RACI, SLA matrix, CRM schema). The source of truth for *what* the
   system should do.
@@ -501,3 +619,14 @@ link-based.
 
 `npm run backup` → consistent DB snapshot via `VACUUM INTO` (WAL-safe, keeps 30) **plus** a
 mirror of `uploads/`. Attachments live outside the database — a DB-only backup loses them.
+Target = `argv[2]` > `BACKUP_DIR` > `server/backups`; it **exits non-zero** if that target is
+unreachable, so a failed nightly task is visible instead of silently backing up nothing.
+**Live value: `BACKUP_DIR=C:/FinAxisLOS/backups`** (moved out of the code folder 18 Dec 2026
+alongside `DATA_DIR`; repoint at the NAS share when it arrives). The project folder now holds
+**no** database, attachments or backups — only code, plus a gitignored `dev-data/` for `dev:safe`.
+The uploads mirror is **incremental** (`cpSync force:false`) — uploads are write-once and
+UUID-named, so "already there" means "identical"; only the day's new files cross the network.
+Keep the asymmetry: 30 timestamped DB snapshots, **one** uploads mirror. Snapshot names carry
+milliseconds + a counter because `VACUUM INTO` refuses to overwrite an existing file.
+`automation.js` warns Admin (🔔, deduped `disk:low`) when free space drops under `DISK_WARN_GB`
+(20) — it and `GET /api/storage` share `storageStats()` from `db.js`.

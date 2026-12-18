@@ -199,6 +199,47 @@ Every report has **⬇ Export CSV** (opens in Excel).
 ### ⚙️ Workflow & SLA
 Reference: all 39 stages with owner, time limit and checklist; traffic-light rules; automation rules.
 
+### 📄 One Pager
+A tool to build the **One Pager** — the one-page borrower brief we send a bank with a proposal
+(profile, yearly financials, month-wise GST turnover, collateral, top buyers/suppliers, existing
+loans, credit-bureau summary). Works **without a case**: pick a client (or **+ New client** for a
+fresh prospect), fill the sections, then **🖨 View / Print One Pager** → Print / Save as PDF.
+Since there's no case yet, type the **Loan Requirement** line yourself in Profile additions.
+Everything you enter is saved on the client — if the prospect later becomes a case, the case's
+own **📄 One Pager** tab shows the same data (and takes the loan requirement from the case instead).
+If the client list grows long, use the **Search** box next to the dropdown — it filters both the
+dropdown and the "One Pagers already in progress" list below.
+
+**Credit bureau reports are per person.** Each bureau row has a **Person** dropdown (the
+client's Promoters/Proprietor — add them in the Promoters card first). The printed document
+shows a separate bureau table for each person, with their name above it, exactly like the
+firm's Word template. Importing a .docx picks the names up automatically from the lines above
+each bureau table.
+
+**Each person's reports carry two dates.** Next to a person's name in the Credit Bureau Summary
+there is a **"Report as on"** date box — set it to the day you pulled the reports from the
+bureau. You only enter it once: it applies to all four bureaus for that person, because they
+are normally pulled together. Beside it the screen also shows **"recorded …"** — the day the
+entry was made in the app, filled in automatically. Both appear under the person's name on the
+printed One Pager (*Report as on 12/12/2026 · Recorded 16/12/2026*), so the bank can see how
+recent the bureau check is — a stale CIBIL is one of the commonest reasons a file is sent back.
+If one bureau genuinely came in on a different day, open that row with **Edit** and change its
+date there.
+
+**Need it as a Word file?** Click **⬇ Word** (on a list row, or at the top of the data-entry
+screen) to download the One Pager as a real, editable **.docx** — built entirely from the data
+entered in the app, totals and growth % computed for you. This works whether the data was typed
+in manually or imported, so every One Pager can leave the app as a Word document, not just the
+ones that started as one.
+
+**Already have a One Pager in Word?** Click **⬆ Import from .docx** and upload it (the firm's
+standard template). The app reads every section and shows you a **review screen** — check the
+values, fix anything wrong, untick sections you don't want — then **Apply**. Nothing is saved
+until you apply, and computed figures (growth %, % of Top 5, totals) are always recalculated,
+never copied. Only Word files work; for a PDF or scan, ask for the original .docx. The uploaded
+Word file is kept under **Source documents** on the same screen, so you can re-open the original
+any time (⬇ Open) — re-importing the same file later won't create duplicates.
+
 ### 👤 User Management *(Admin only)*
 Add/edit staff, assign roles, reset passwords, activate/deactivate.
 
@@ -206,15 +247,17 @@ Add/edit staff, assign roles, reset passwords, activate/deactivate.
 
 ## 8. Inside a case file
 
-Open any case to see five tabs:
+Open any case to see these tabs:
 
 | Tab | What's there |
 |---|---|
 | **Overview** | Financials by Year, client profile, financial snapshot, banking & credit, promoters, facility. **Edit Client** / **Edit Case** buttons. |
 | **Workflow & Tasks** | All 39 stages showing progress + the checklist for the current stage |
-| **Documents** | Document checklist by constitution; attach PDFs/images/Word/Excel (max 15 MB) |
+| **Documents** | Document checklist by constitution; attach files, bulk upload (files/folder/ZIP), client upload links |
+| **🤝 Pendencies** | Document requests raised by connector partners on this case |
 | **Queries** | Bank/client/internal queries for this case |
 | **Audit Trail** | Every stage movement: who moved it, when, whether the SLA was met |
+| **📄 One Pager** | Data entry for the One Pager document (GST, collateral, buyers/suppliers, loans, bureaus) — or ⬆ Import from an existing One Pager .docx |
 
 ### Action buttons (top of the case)
 - **Advance →** move to the next stage
@@ -245,8 +288,9 @@ Add extra items with the box at the bottom.
 The system then computes the working capital gap, MPBF (Methods I & II), drawing power and ratios.
 
 ### Generate bank documents
-**📄 Documents** on the case → pick **Credit Note**, **CMA Data** or **Project Report** →
-**🖨 Print / Save as PDF**.
+**📄 Documents** on the case → pick **Credit Note**, **CMA Data**, **Project Report** or
+**One Pager** → **🖨 Print / Save as PDF**. (For a prospect without a case, use the sidebar
+**📄 One Pager** tool instead.)
 
 > ⚠️ These are drafts built from what's in the system. **Always review before sending to a bank.**
 > If the financials aren't entered, the financial sections come out blank.
@@ -273,10 +317,18 @@ The system checks every case **every 10 minutes** and alerts the right person.
 | Documents missing over 1 day | The RM |
 | Waiting on client/bank over 2 days | The stage owner |
 | Query past its resolution date | Whoever owns the query |
+| Partner document request overdue on our side | The case RM / CA / Credit Manager |
+| Server running low on disk space | Admin (once a day until it's sorted) |
 
 Plus **daily pending report at 9:00 am** to everyone, and a **weekly management report on Mondays**.
 
 Alerts appear in the **🔔 bell** (top-right). Click one to jump straight to the case.
+
+> **About the disk-space alert:** uploaded documents are the one thing that keeps growing. If the
+> server's drive gets low, Admin is warned *before* it fills up — a full drive stops uploads and
+> stops the system saving anything at all. The fix is usually to archive the documents of cases
+> closed over a year ago (they're saved to the NAS first; the case, its history and its document
+> register all stay in the system — only the files move).
 
 > **Note:** email delivery is currently switched **off** while demo data is still loaded, so alerts
 > appear only in the bell. Once the demo cases are deleted, emails will go out from `it@finaxis.co.in`.

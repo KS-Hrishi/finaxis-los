@@ -13,3 +13,16 @@ server/.env
 *.log
 .DS_Store
 daemon/
+
+# throwaway data folder for 'npm run dev:safe'
+dev-data/
+
+# training-video recordings + narration (122 MB of webm/wav/mp4) — deliverables, not source.
+# They are small enough that GitHub would accept the push, so without this one 'git add .'
+# would bloat the repo history permanently.
+demo/
+
+# ASP.NET Core / Dapper backend experiment (30 MB, mostly bin+obj build output).
+# Untracked by choice — if it ever becomes real work, track it deliberately:
+#   git add -f aspnet/   (and narrow this rule to aspnet/src/**/bin, obj)
+aspnet/

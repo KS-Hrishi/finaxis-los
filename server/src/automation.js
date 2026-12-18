@@ -3,7 +3,7 @@
 // Runs on a timer inside the server (no external cron needed) and raises in-app
 // notifications + emails. Every alert is de-duplicated by `dedupe_key` + a cooldown
 // so a rule firing every 10 minutes doesn't spam the same person repeatedly.
-import { db } from './db.js';
+import { db, storageStats } from './db.js';
 import { stageBySeq } from './stages.js';
 import { computeLight, daysInStage, pendencyLight } from './status.js';
 import { sendMail, mailConfigured } from './mailer.js';
@@ -14,6 +14,8 @@ const APP_URL = process.env.APP_URL || 'http://localhost:4000';
 const RUN_EVERY_MIN = Number(process.env.AUTOMATION_INTERVAL_MIN || 10);
 const DIGEST_HOUR = Number(process.env.DIGEST_HOUR || 9);
 const WEEKLY_DAY = Number(process.env.WEEKLY_DIGEST_DAY ?? 1); // 0=Sun, 1=Mon
+// Warn Admin when the data volume drops below this much free space (GB).
+const DISK_WARN_GB = Number(process.env.DISK_WARN_GB || 20);
 // EMAIL_ALERTS=off → alerts still appear in the 🔔 bell but nothing is emailed.
 // Useful while trialling with demo cases so real staff aren't mailed about fake ones.
 const EMAIL_ALERTS = String(process.env.EMAIL_ALERTS || 'on').toLowerCase() !== 'off';
@@ -87,7 +89,7 @@ function notify({ userId, caseId, type, severity = 'info', title, body, dedupeKe
 // ---------------- rules ----------------
 export function runAutomation() {
   const started = Date.now();
-  const counts = { sla_breach: 0, escalation: 0, approval_pending: 0, docs_missing: 0, query_overdue: 0, followup: 0, pendency_overdue: 0 };
+  const counts = { sla_breach: 0, escalation: 0, approval_pending: 0, docs_missing: 0, query_overdue: 0, followup: 0, pendency_overdue: 0, disk_low: 0 };
   const active = db.prepare('SELECT * FROM cases WHERE outcome IS NULL').all();
 
   for (const c of active) {
@@ -210,6 +212,25 @@ export function runAutomation() {
         body: `${partnerName}'s document request "${pe.title}" is past its response SLA. Upload the documents in the case's 🤝 Pendencies tab.`,
         dedupeKey: `pend:${pe.id}`, cooldownHours: 24,
       })) counts.pendency_overdue++;
+    }
+  }
+
+  // ---- low disk space ----
+  // Attachments are the only thing here that grows without bound, and running the volume dry
+  // stops uploads AND database writes. Warn Admin early; once a day is plenty (cooldown 24h).
+  const stats = storageStats();
+  if (stats.disk && stats.disk.free < DISK_WARN_GB * 1024 ** 3) {
+    const freeGb = (stats.disk.free / 1024 ** 3).toFixed(1);
+    const usedGb = ((stats.uploads.bytes + stats.database.bytes) / 1024 ** 3).toFixed(1);
+    for (const u of usersByRole('Admin')) {
+      if (notify({
+        userId: u.id, type: 'disk_low', severity: 'warning',
+        title: `💾 Low disk space — ${freeGb} GB free`,
+        body: `The drive holding the FinAxis data folder has ${freeGb} GB free, below the ${DISK_WARN_GB} GB warning level.\n\n`
+          + `Documents + database currently use ${usedGb} GB across ${stats.uploads.files} file(s).\n\n`
+          + `Free some space, or archive the documents of old closed cases (see DEPLOYMENT.md).`,
+        dedupeKey: 'disk:low', cooldownHours: 24,
+      })) counts.disk_low++;
     }
   }
 

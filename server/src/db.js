@@ -1,17 +1,55 @@
+import './config.js';   // load server/.env here, so the CLI scripts resolve DATA_DIR the same way the server does
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, accessSync, constants, readdirSync, statSync, statfsSync } from 'node:fs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const dataDir = join(__dirname, '..', 'data');
-mkdirSync(dataDir, { recursive: true });
 
-export const DB_PATH = join(dataDir, 'app.db');
+// Everything persistent (the database AND the uploaded files) lives under one root, so it can
+// be moved out of the code folder by setting DATA_DIR in server/.env — deployment then copies
+// code only. Keep it on a LOCAL disk: SQLite over SMB or inside a synced folder (OneDrive)
+// corrupts WAL databases. A NAS is a backup target, never this path.
+export const DATA_DIR = (process.env.DATA_DIR || '').trim() || join(__dirname, '..', 'data');
+export const UPLOAD_DIR = join(DATA_DIR, 'uploads');
+
+// Fail loudly rather than half-work: a server that starts with an unwritable data folder
+// looks fine until the first upload, and an empty one looks like the documents are gone.
+try {
+  mkdirSync(UPLOAD_DIR, { recursive: true });   // also creates DATA_DIR
+  accessSync(UPLOAD_DIR, constants.W_OK);
+} catch (e) {
+  console.error(`FATAL: the data folder is not writable: ${DATA_DIR}`);
+  console.error(`  ${e.message}`);
+  console.error('  Fix DATA_DIR in server/.env (or remove it to use server/data) and start again.');
+  process.exit(1);
+}
+
+export const DB_PATH = join(DATA_DIR, 'app.db');
+
+// How much space the data is using, and how much is left on its volume. Shared by
+// GET /api/storage and the automation low-disk alert so both report the same numbers.
+export const storageStats = () => {
+  let files = 0, uploadBytes = 0;
+  try {
+    for (const f of readdirSync(UPLOAD_DIR)) {
+      try { const st = statSync(join(UPLOAD_DIR, f)); if (st.isFile()) { files++; uploadBytes += st.size; } } catch { /* skip */ }
+    }
+  } catch { /* uploads dir missing */ }
+
+  let dbBytes = 0;
+  for (const suffix of ['', '-wal', '-shm']) {   // include WAL sidecar files
+    try { dbBytes += statSync(DB_PATH + suffix).size; } catch { /* not present */ }
+  }
+
+  let disk = null;
+  try { const s = statfsSync(UPLOAD_DIR); disk = { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch { /* statfs unsupported */ }
+
+  return { uploads: { files, bytes: uploadBytes }, database: { bytes: dbBytes }, disk };
+};
 export const db = new DatabaseSync(DB_PATH);
 
 db.exec('PRAGMA journal_mode = WAL;');
-
 db.exec('PRAGMA foreign_keys = ON;');
 
 export const SCHEMA = `

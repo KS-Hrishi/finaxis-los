@@ -60,6 +60,37 @@ There are **two ways to run the app** and confusing them wastes hours:
   `npm run build`. Pressing Ctrl+F5 won't help — it's not a browser cache issue.
 
 > If you edited the frontend and "nothing changed," you're probably on :4000 without rebuilding.
+
+### ⭐ The #2 gotcha — port 4000 is taken
+
+The live app now runs as the **FinaxisLOS Windows service**, which holds port 4000 permanently.
+So on this machine **both `npm start` and `npm run dev` fail** with `EADDRINUSE` — it's the dev
+script's API half that clashes; Vite itself is fine.
+
+Use **`npm run dev:safe`** instead:
+
+```bash
+npm run dev:safe                  # API :4001 + UI :5173, with its OWN throwaway database
+npm run dev:safe -- --live-data   # ...against the REAL database and uploads instead
+npm run dev:safe -- --port 4002   # ...on a different API port
+```
+
+The live app keeps serving staff on :4000 the whole time. By default the dev server gets its own
+`DATA_DIR` (`dev-data/`, gitignored), so test cases and junk uploads never touch real client data —
+delete that folder any time to start clean. On a fresh dev database it creates a dev-only login,
+**`dev@finaxis.co.in` / `dev1234`** (in the dev database only, never the live one).
+
+If you'd rather use the old workflow, stop the service first from an **admin** PowerShell:
+`Stop-Service finaxislos.exe`, then `npm run dev`, then `Start-Service finaxislos.exe` when done —
+but the app is offline for everyone while you work.
+
+⚠️ **Careful with `client/.env.local`.** Vite reads it at **build** time as well as in dev, so a
+`VITE_API_BASE` left in there gets baked into the production bundle and breaks the real app while
+looking fine on your machine. One such file (pointing at an ASP.NET experiment on :5175) was
+deleted on 18 Dec 2026. With no override, `api.ts` falls back to `/api` — the Vite proxy in dev,
+the same origin in production — which is what you want. If you ever do need one, build with
+`VITE_API_BASE= npm run build`. `dev:safe` is immune: it sets the variable in the environment,
+which Vite prioritises over `.env.local`.
 > Use **:5173** while developing.
 
 ---

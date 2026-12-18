@@ -1,39 +1,37 @@
-import './config.js'; // must be first â€” loads .env before auth.js reads AUTH_SECRET
+import './config.js'; // must be first — loads .env before auth.js reads AUTH_SECRET
 import express from 'express';
 import cors from 'cors';
-import { db, DB_PATH } from './db.js';
+import { db, UPLOAD_DIR, storageStats } from './db.js';
 import { STAGES, KANBAN_COLUMNS, PHASES, stageBySeq, MAX_SEQ, STAGE_SUBTASKS } from './stages.js';
 import { computeLight, LIGHTS, daysInStage, caseAge, pendencyLight, PENDENCY_LIGHTS } from './status.js';
 import { verifyPassword, hashPassword, issueToken, requireAuth } from './auth.js';
-
 import { checkLogin, recordFailure, recordSuccess, rateLimitSummary } from './ratelimit.js';
 import { can, globalPerms, caseCaps, requirePerm, ROLES, parseRoles, serializeRoles, validRoles, isPartner, requirePartner, PARTNER_ROLE } from './permissions.js';
 import { startAutomation, runAutomation, runDailyDigest, runWeeklyDigest } from './automation.js';
 import { mailConfigured, mailMode, sendMail } from './mailer.js';
 import { buildCma } from './cma.js';
-import { extractFromFile, extractFields, readText } from './extract.js';
+import { extractFromFile, readText } from './extract.js';
 import { readZip } from './unzip.js';
-import { classify, mapToChecklist, TYPES, UNCLASSIFIED, UNCLASSIFIED_LABEL } from './classify.js';
-import { parseOnePagerDocx } from './onepagerimport.js';
-import { buildOnePagerDocx, inrText } from './onepagerdocx.js';
+import { TYPES, UNCLASSIFIED, UNCLASSIFIED_LABEL } from './classify.js';
 import { ocrBuffer, ocrAvailable } from './ocr.js';
 import { textToItems, csvToItems, xlsxRows, docxText } from './pendencylist.js';
+import { parseOnePagerDocx } from './onepagerimport.js';
+import { buildOnePagerDocx, inrText } from './onepagerdocx.js';
 import { buildZip } from './zip.js';
 import { DSA, DSA_VERSION } from './agreement.js';
 import multer from 'multer';
-import { existsSync, mkdirSync, unlinkSync, readFileSync, writeFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
+import { existsSync, unlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, extname, basename } from 'node:path';
 import { randomUUID, randomBytes } from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIST = join(__dirname, '..', '..', 'client', 'dist');
-const UPLOAD_DIR = join(__dirname, '..', 'data', 'uploads');
-mkdirSync(UPLOAD_DIR, { recursive: true });
+// UPLOAD_DIR comes from db.js so the server, the backup script and the CLI tools can never
+// disagree about where the data lives (it is created and write-checked there).
 
 // Uploaded files are stored on disk with a generated name (never the user's raw
 // filename) and are only served back through an authenticated endpoint.
-
 const ALLOWED_MIME = new Set([
   'application/pdf', 'image/jpeg', 'image/png', 'image/webp',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel',
@@ -658,12 +656,10 @@ app.post('/api/documents/:id/files', (req, res) => {
     if (err) {
       cleanup();
       const msg = err.code === 'LIMIT_UNEXPECTED_FILE' ? `You can attach at most ${MAX_FILES_PER_DOC} files at once.`
-        : err.code === 'LIMIT_FILE_SIZE' ? 'Each file must be 15 MB or less.'
-        : err.message;
+        : err.message;   // no per-file size limit on this uploader, so no size message
       return res.status(400).json({ error: msg });
     }
     if (!req.files || !req.files.length) return res.status(400).json({ error: 'No files uploaded' });
-
     const id = Number(req.params.id);
     const d = db.prepare('SELECT * FROM documents WHERE id=?').get(id);
     if (!d) { cleanup(); return res.status(404).json({ error: 'Document not found' }); }
@@ -699,18 +695,23 @@ app.delete('/api/document-files/:fileId', (req, res) => {
   res.json({ ok: true, deleted: f.id });
 });
 
-// ---------- auto-sort document intake (classify â†’ review â†’ file) ----------
-// Upload any files (or a ZIP); the system reads each, guesses its document type, and stages
-// it. The user confirms/corrects in a modal, then files them into checklist rows. Scanned
-// images/PDFs are OCR'd in the background. Nothing is filed without the user confirming.
+// ---------- bulk document intake (upload → review → file) ----------
+// Upload any files (or a ZIP) and they are staged, unassigned, for review. The user assigns
+// each one to a checklist row in a modal, then files them. Nothing is read, guessed or OCR'd
+// (auto-classification was removed on request) and nothing is filed without confirmation.
 const MAX_CLASSIFY_FILES = 150;   // a whole loan folder can hold many documents
 const CLASSIFY_EXT = /\.(pdf|jpe?g|png|webp|tiff?|bmp|gif|docx?|xlsx?|txt|csv|zip)$/i;
 const classifyUpload = multer({
-  storage: multer.memoryStorage(),
+  // Stream to disk, never to memory. Buffering a 150-file batch of large scans (plus the
+  // inflated ZIP entries) held several GB in one request, and one OOM takes down the single
+  // process that serves both the API and the UI. Same UUID naming as the manual uploader.
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
+    filename: (_req, file, cb) => cb(null, `${randomUUID()}${extname(file.originalname || '').slice(0, 10)}`),
+  }),
   limits: { files: MAX_CLASSIFY_FILES },   // count cap only; no per-file size limit
   fileFilter: (_req, file, cb) => {
     const ok = ALLOWED_MIME.has(file.mimetype) || /zip|text\/plain|octet-stream/i.test(file.mimetype) || CLASSIFY_EXT.test(file.originalname);
-
     cb(ok ? null : new Error('Unsupported file type.'), ok);
   },
 });
@@ -739,81 +740,69 @@ const stageToDisk = (buffer, originalname) => {
 };
 const caseDocTypesOf = (caseId) => db.prepare('SELECT doc_type FROM documents WHERE case_id=?').all(caseId).map((r) => r.doc_type);
 
-// background OCR pass: read + classify the staged scans, updating their rows in place
-async function runOcrForBatch(batchId, caseId) {
-  const rows = db.prepare("SELECT * FROM document_staging WHERE batch_id=? AND reason='ocr_pending'").all(batchId);
-  for (const row of rows) {
-    const types = caseDocTypesOf(caseId);
-    try {
-      const text = await ocrBuffer(readFileSync(join(UPLOAD_DIR, row.file_path)), row.mime_type, row.file_name);
-      if (text && text.replace(/\s/g, '').length >= 20) {
-        const fields = extractFields(text).fields;
-        const cl = classify({ text, fields, filename: row.file_name, mime: row.mime_type });
-        const m = mapToChecklist(cl.type, types);
-        db.prepare('UPDATE document_staging SET suggested_canonical=?, suggested_doc_type=?, confidence=?, signals=?, readable=1, reason=NULL WHERE id=?')
-          .run(cl.type, m.doc_type, cl.confidence, JSON.stringify(cl.signals), row.id);
-      } else {
-        db.prepare("UPDATE document_staging SET suggested_canonical=?, suggested_doc_type=?, confidence=0, readable=0, reason='image' WHERE id=?")
-          .run(UNCLASSIFIED, mapToChecklist(UNCLASSIFIED, types).doc_type, row.id);
-      }
-    } catch {
-      db.prepare("UPDATE document_staging SET readable=0, reason='image' WHERE id=?").run(row.id);
-    }
-  }
-}
-
-// upload any files / a ZIP â†’ classify each â†’ stage for review (nothing filed yet)
+// bulk upload: any files / a ZIP → stage for review (nothing filed yet).
+// Auto-classification was removed on request — the user assigns every file to a
+// checklist folder in the review modal; the staging/commit pipeline is unchanged.
 app.post('/api/cases/:id/documents/classify', (req, res) => {
   classifyUpload.array('files', MAX_CLASSIFY_FILES)(req, res, async (err) => {
-    if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Each file must be 15 MB or less.' : err.message });
+    // Files now land on disk as they arrive, so every early exit has to remove what multer
+    // (and the ZIP reader) already wrote — otherwise a failed batch leaves orphans behind.
+    const staged = [];                       // extra paths written for this batch (ZIP entries)
+    const rmAll = () => {
+      for (const p of [...(req.files || []).map((f) => f.path), ...staged]) { try { unlinkSync(p); } catch {} }
+    };
+    if (err) { rmAll(); return res.status(400).json({ error: err.message }); }
     if (!req.files || !req.files.length) return res.status(400).json({ error: 'No files uploaded' });
     const caseId = Number(req.params.id);
-    if (!db.prepare('SELECT id FROM cases WHERE id=?').get(caseId)) return res.status(404).json({ error: 'Case not found' });
-    const types = caseDocTypesOf(caseId);
+    if (!db.prepare('SELECT id FROM cases WHERE id=?').get(caseId)) { rmAll(); return res.status(404).json({ error: 'Case not found' }); }
     const batchId = randomUUID();
 
     const entries = [];
     for (const f of req.files) {
-      const isZip = /zip/i.test(f.mimetype) || /\.zip$/i.test(f.originalname);
-      if (isZip) {
-        try { for (const z of readZip(f.buffer).files) entries.push({ buffer: z.data, name: z.name, mime: '', source: `zip:${basename(f.originalname)}` }); }
-        catch { /* unreadable zip â€” skip; loose files still process */ }
-      } else {
-        entries.push({ buffer: f.buffer, name: f.originalname, mime: f.mimetype, source: 'upload' });
-      }
       if (entries.length >= MAX_CLASSIFY_FILES) break;
+      const isZip = /zip/i.test(f.mimetype) || /\.zip$/i.test(f.originalname);
+      if (!isZip) {
+        // already written by multer — nothing to copy, just record where it landed
+        entries.push({ stored: f.filename, size: f.size, name: f.originalname, mime: f.mimetype, source: 'upload' });
+        continue;
+      }
+      // A ZIP still has to be inflated, but only one archive is read at a time and each
+      // entry's buffer is written out and released before the next (readZip's own caps bound it).
+      try {
+        for (const z of readZip(readFileSync(f.path)).files) {
+          if (entries.length >= MAX_CLASSIFY_FILES) break;
+          const stored = stageToDisk(z.data, z.name);
+          staged.push(join(UPLOAD_DIR, stored));
+          entries.push({ stored, size: z.data.length, name: z.name, mime: '', source: `zip:${basename(f.originalname)}` });
+        }
+      } catch { /* unreadable zip — skip; loose files still process */ }
     }
-    if (!entries.length) return res.status(400).json({ error: 'Nothing to classify (an empty or unreadable ZIP?).' });
+    // The archives themselves are not documents, and neither is anything past the cap: both
+    // are on disk by now, so drop whatever no staging row will point at.
+    const keep = new Set(entries.map((e) => e.stored));
+    for (const f of req.files) if (!keep.has(f.filename)) { try { unlinkSync(f.path); } catch {} }
+    if (!entries.length) return res.status(400).json({ error: 'Nothing to upload (an empty or unreadable ZIP?).' });
 
     const ins = db.prepare(`INSERT INTO document_staging
       (batch_id,case_id,file_name,file_path,file_size,mime_type,source,suggested_canonical,suggested_doc_type,confidence,signals,readable,reason,uploaded_by,created_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-    let anyOcr = false;
-    for (const e of entries) {
-      const rt = await readText(e.buffer, e.mime, e.name);
-      const stored = stageToDisk(e.buffer, e.name);
-      let canonical = UNCLASSIFIED, docType = null, conf = 0, signals = [], readable = 1, reason = null;
-      if (rt.ok && rt.text && rt.text.replace(/\s/g, '').length >= 20) {
-        const fields = extractFields(rt.text).fields;
-        const cl = classify({ text: rt.text, fields, filename: e.name, mime: e.mime });
-        const m = mapToChecklist(cl.type, types);
-        canonical = cl.type; docType = m.doc_type; conf = cl.confidence; signals = cl.signals;
-      } else if (rt.needsOcr && ocrAvailable()) {
-        reason = 'ocr_pending'; anyOcr = true;   // filled in by the background pass
-      } else {
-        readable = 0; reason = rt.reason || 'unreadable';
-        docType = mapToChecklist(UNCLASSIFIED, types).doc_type;
+    try {
+      for (const e of entries) {
+        const displayName = (e.name || 'file').split(/[\\/]/).pop() || 'file';   // strip any folder prefix
+        ins.run(batchId, caseId, displayName, e.stored, e.size, e.mime || null, e.source,
+                UNCLASSIFIED, null, 0, '[]', 1, null, req.user.uid, nowISO());
       }
-      const displayName = (e.name || 'file').split(/[\\/]/).pop() || 'file';   // strip any folder prefix
-      ins.run(batchId, caseId, displayName, stored, e.buffer.length, e.mime || null, e.source, canonical, docType, conf, JSON.stringify(signals), readable, reason, req.user.uid, nowISO());
+    } catch (e) {
+      db.prepare('DELETE FROM document_staging WHERE batch_id=?').run(batchId);
+      for (const e of entries) { try { unlinkSync(join(UPLOAD_DIR, e.stored)); } catch {} }
+      console.error('staging insert failed', e.message);
+      return res.status(500).json({ error: 'Could not stage the upload.' });
     }
 
     const items = db.prepare('SELECT * FROM document_staging WHERE batch_id=? ORDER BY id').all(batchId).map(stagingDTO);
-    res.json({ batch_id: batchId, items, ocr: anyOcr && ocrAvailable() });
-    if (anyOcr && ocrAvailable()) runOcrForBatch(batchId, caseId).catch((e) => console.error('ocr batch error', e.message));
+    res.json({ batch_id: batchId, items, ocr: false });
   });
 });
-
 
 // poll a batch while background OCR fills in suggestions
 app.get('/api/cases/:id/documents/staging/:batchId', (req, res) => {
@@ -1145,11 +1134,10 @@ app.post('/api/pendencies/:id/files', (req, res) => {
     if (err) {
       cleanup();
       const msg = err.code === 'LIMIT_UNEXPECTED_FILE' ? `You can attach at most ${MAX_PENDENCY_FILES} files at once.`
-        : err.code === 'LIMIT_FILE_SIZE' ? 'Each file must be 15 MB or less.' : err.message;
+        : err.message;   // no per-file size limit on this uploader, so no size message
       return res.status(400).json({ error: msg });
     }
     if (!req.files || !req.files.length) return res.status(400).json({ error: 'No files uploaded' });
-
     const id = Number(req.params.id);
     const pe = db.prepare('SELECT * FROM pendencies WHERE id=?').get(id);
     if (!pe) { cleanup(); return res.status(404).json({ error: 'Pendency not found' }); }
@@ -2049,31 +2037,13 @@ app.get('/api/cases/:id/documents.zip', (req, res) => {
 });
 
 // Storage indicator: size of the uploads folder + database + free disk space.
-app.get('/api/storage', (req, res) => {
-  let files = 0, uploadBytes = 0;
-  try {
-    for (const f of readdirSync(UPLOAD_DIR)) {
-      try { const st = statSync(join(UPLOAD_DIR, f)); if (st.isFile()) { files++; uploadBytes += st.size; } } catch { /* skip */ }
-    }
-  } catch { /* uploads dir missing */ }
-
-  let dbBytes = 0;
-  for (const suffix of ['', '-wal', '-shm']) { // include WAL sidecar files
-    try { dbBytes += statSync(DB_PATH + suffix).size; } catch { /* not present */ }
-  }
-
-  let disk = null;
-  try { const s = statfsSync(UPLOAD_DIR); disk = { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch { /* statfs unsupported */ }
-
-  res.json({ uploads: { files, bytes: uploadBytes }, database: { bytes: dbBytes }, disk });
-});
+app.get('/api/storage', (req, res) => res.json(storageStats()));
 
 // ---------- promoters ----------
-const PROMOTER_FIELDS = ['name', 'pan', 'din', 'shareholding_pct', 'net_worth', 'cibil', 'guarantor'];
+const PROMOTER_FIELDS = ['name', 'pan', 'din', 'shareholding_pct', 'net_worth', 'cibil', 'guarantor', 'age'];
 
 app.get('/api/clients/:id/promoters', (req, res) => {
   res.json(db.prepare('SELECT * FROM promoters WHERE client_id=? ORDER BY id').all(Number(req.params.id)));
-
 });
 
 app.post('/api/clients/:id/promoters', (req, res) => {
