@@ -34,3 +34,6 @@ aspnet/
 # table STRUCTURE, not the content: a redacted copy works just as well if a
 # fixture ever needs to travel with the code.
 docs/*.docx
+
+# Per-developer VS Code settings — personal editor preferences, not project config.
+.vscode/
