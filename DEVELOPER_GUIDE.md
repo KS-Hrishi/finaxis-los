@@ -27,8 +27,15 @@ generates credit documents, and lets external partner firms request documents. B
 team (<20 users, <10 cases/month). **Simplicity is a feature** — don't add heavy infrastructure.
 
 **The whole system is a folder.** There is no database server, no Docker, no cloud account. The app
-is: this folder + a single SQLite file (`server/data/app.db`) + an uploads folder
-(`server/data/uploads/`). To deploy, you literally copy the folder and run it.
+is: this folder + a single SQLite file (`app.db`) + an uploads folder (`uploads/`). To deploy, you
+literally copy the folder and run it.
+
+Both live in the **data folder**, which `db.js` owns and exports as `DATA_DIR`. It defaults to
+`server/data/` — that's what you get on a fresh clone — but `DATA_DIR` in `server/.env` can move it
+anywhere. On the office machine it is `C:/FinAxisLOS/data`, *outside* the code folder, so deploying
+copies code only and never touches live data. **Never re-derive these paths yourself** — import
+`DATA_DIR` / `UPLOAD_DIR` / `DB_PATH` from `db.js`, or your code will quietly read a different
+folder than the server does.
 
 **The tech, and why it's deliberately tiny (9 runtime dependencies total):**
 
@@ -61,7 +68,11 @@ There are **two ways to run the app** and confusing them wastes hours:
 
 > If you edited the frontend and "nothing changed," you're probably on :4000 without rebuilding.
 
-### ⭐ The #2 gotcha — port 4000 is taken
+### ⭐ The #2 gotcha — port 4000 is taken (office machine only)
+
+> **On your own laptop, skip this section** — nothing holds :4000 there, so plain `npm run dev` is
+> the right command. See **§2b** for setting up on a new machine. This applies to the office machine
+> that serves the team.
 
 The live app now runs as the **FinaxisLOS Windows service**, which holds port 4000 permanently.
 So on this machine **both `npm start` and `npm run dev` fail** with `EADDRINUSE` — it's the dev
@@ -140,6 +151,52 @@ node src/scripts/load-employees.js [--apply]                     # load the real
 **Config lives in `server/.env`** (create it if missing). See the [full list](#env) in the appendix.
 The one that always matters: `AUTH_SECRET` (any long random string — it signs login tokens).
 
+### 2b. Setting up on a brand-new machine (onboarding a developer)
+
+Everything above assumes you are on the office machine. Here is the whole process on a fresh laptop.
+**All you need is read access to the GitHub repo** — no files are hand-copied from anywhere.
+
+```bash
+git clone https://github.com/KS-Hrishi/finaxis-los.git
+cd finaxis-los
+npm run install:all                                  # ~70 packages, no compiler
+
+cd server
+npm run set-user -- dev@finaxis.co.in "Your Name" Admin somepassword123
+cd ..
+
+npm run dev                                          # → http://localhost:5173
+```
+
+That is the complete setup, verified end to end on a clean clone: it boots with **no `server/.env`
+at all**, creates its own database and `uploads/` folder on first run, and signs you in. Optionally
+run `npm run seed` first for 25 demo cases to click around in (demo logins all use `finaxis@123`).
+
+**Use plain `npm run dev` here, not `dev:safe`.** The #2 gotcha above is specific to the office
+machine, where the `FinaxisLOS` service owns port 4000. On your own laptop nothing holds :4000, so
+the normal command works and `dev:safe` is irrelevant.
+
+**What you deliberately do NOT receive, and must never ask for:**
+
+| Not copied | Why |
+|---|---|
+| `server/.env` | Holds the Graph client secret and `AUTH_SECRET`. The app runs fine without it. |
+| `app.db` / `uploads/` | Real client financials and KYC documents. Develop against seeded demo data. |
+| `docs/*.docx` | Real borrower One Pagers — gitignored, so a clone simply won't have them. |
+
+> ⚠️ **If you ever do put real credentials in a dev `.env`, set `EMAIL_ALERTS=off`.** The automation
+> engine runs every 10 minutes, and a dev machine with live Graph keys will email real staff.
+
+**Working on the .docx importer without the real fixtures:** generate one. Enter a client's One Pager
+data in the app, hit **⬇ Word**, and feed the result back through **⬆ Import from .docx** — the export
+is built to round-trip through the importer, so it is a valid fixture. Don't ask for a client's file.
+
+**If `npm run install:all` or `npm run dev` fails immediately**, check `node -v` first. This app needs
+**Node 24+** because the database is Node's built-in `node:sqlite`. Older versions fail while merely
+*loading* the module — before any app code runs — which is why `npm run dev/start/seed/backup` first
+run `src/scripts/check-node.js` and stop with a plain-English message instead of
+`Cannot find module 'node:sqlite'`.
+
 ---
 
 ## 3. How the app is wired
@@ -187,10 +244,16 @@ In a small firm one person wears many hats (the CEO is also CreditHead, RM, etc.
 
 ### Where the data is
 
-- **`server/data/app.db`** — the SQLite database (all tables). Uses WAL mode.
-- **`server/data/uploads/`** — the actual uploaded files, stored under random UUID names. File
-  *metadata* is in the DB; the *bytes* are here. (A DB-only backup would lose attachments — that's
-  why `npm run backup` mirrors both.)
+Inside `DATA_DIR` (default `server/data/`, office machine `C:/FinAxisLOS/data`):
+
+- **`app.db`** — the SQLite database (all tables). Uses WAL mode, so you'll also see `-wal`/`-shm`.
+- **`uploads/`** — the actual uploaded files, stored under random UUID names. File *metadata* is in
+  the DB; the *bytes* are here. (A DB-only backup would lose attachments — that's why
+  `npm run backup` mirrors both.)
+- **`mail.log`** — only when no email credentials are configured; the fallback delivery trace.
+
+Get these paths from `db.js` (`DATA_DIR`, `UPLOAD_DIR`, `DB_PATH`) — never rebuild them with
+`join(__dirname, ...)`, or a `DATA_DIR` override will leave your code pointing at the wrong folder.
 
 The schema and all tables are defined in **`server/src/db.js`**. It runs on every server boot and is
 **idempotent** — safe to run repeatedly; it only adds what's missing.

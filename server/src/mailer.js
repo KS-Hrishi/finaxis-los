@@ -3,22 +3,27 @@
 //   1. graph — Microsoft Graph API (OAuth2 client credentials). Preferred: works with
 //      Security Defaults / MFA enabled, and survives Microsoft's Basic-Auth retirement.
 //   2. smtp  — classic SMTP AUTH via nodemailer (blocked by M365 Security Defaults).
-//   3. log   — no credentials: emails are written to server/data/mail.log.
+//   3. log   — no credentials: emails are written to mail.log inside DATA_DIR.
 //
 // Everything else in the app calls sendMail() and neither knows nor cares which is active.
 import nodemailer from 'nodemailer';
 import { appendFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { DATA_DIR } from './db.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const LOG_PATH = join(__dirname, '..', 'data', 'mail.log');
+// Must follow DATA_DIR, not the code folder. This used to be a hardcoded
+// server/data/mail.log; once the data moved out of the repo that folder stopped
+// existing, and because the write below is best-effort the whole log fallback
+// failed silently — the one mode whose entire job is leaving a trace.
+const LOG_PATH = join(DATA_DIR, 'mail.log');
 
 const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_SECURE } = process.env;
 const { GRAPH_TENANT_ID, GRAPH_CLIENT_ID, GRAPH_CLIENT_SECRET, GRAPH_SENDER } = process.env;
 
 const graphReady = Boolean(GRAPH_TENANT_ID && GRAPH_CLIENT_ID && GRAPH_CLIENT_SECRET && GRAPH_SENDER);
 const smtpReady = Boolean(SMTP_HOST && SMTP_USER && SMTP_PASS);
+
+let logWarned = false;   // so a broken log path is reported once, not per email
 
 export const mailMode = graphReady ? 'graph' : smtpReady ? 'smtp' : 'log';
 export const mailConfigured = mailMode !== 'log';
@@ -36,7 +41,7 @@ if (mailMode === 'smtp') {
 console.log(
   mailMode === 'graph' ? `Mailer: Microsoft Graph (sending as ${GRAPH_SENDER}) — emails will be sent.`
   : mailMode === 'smtp' ? `Mailer: SMTP configured (${SMTP_HOST}) — emails will be sent.`
-  : 'Mailer: no credentials — emails will be logged to server/data/mail.log'
+  : 'Mailer: no credentials — emails will be written to mail.log in the data folder'
 );
 
 // ---------- Microsoft Graph ----------
@@ -86,7 +91,14 @@ export async function sendMail({ to, subject, text }) {
 
   if (mailMode === 'log') {
     const entry = `\n[${new Date().toISOString()}] TO: ${to}\nSUBJECT: ${subject}\n${text}\n${'-'.repeat(60)}`;
-    try { appendFileSync(LOG_PATH, entry); } catch {}
+    try {
+      appendFileSync(LOG_PATH, entry);
+    } catch (e) {
+      // Say so once rather than swallowing it — a silent failure here means no
+      // record of the mail at all, which is the opposite of what this mode is for.
+      if (!logWarned) { logWarned = true; console.warn(`Mailer: cannot write ${LOG_PATH}: ${e.message}`); }
+      return { ok: false, reason: 'log write failed' };
+    }
     return { ok: true, logged: true };
   }
 

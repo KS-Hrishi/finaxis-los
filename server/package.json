@@ -4,12 +4,21 @@
   "private": true,
   "type": "module",
   "main": "src/index.js",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
+    "check-node": "node src/scripts/check-node.js",
+    "preseed": "npm run check-node",
     "seed": "node src/seed.js",
+    "predev": "npm run check-node",
     "dev": "node --watch src/index.js",
+    "prestart": "npm run check-node",
     "start": "node src/index.js",
+    "prebackup": "npm run check-node",
     "backup": "node src/scripts/backup.js",
     "fetch-ocr-assets": "node src/scripts/fetch-ocr-assets.js",
+    "preset-user": "npm run check-node",
     "set-user": "node src/scripts/set-user.js",
     "set-partner-user": "node src/scripts/set-partner-user.js",
     "service:install": "node src/scripts/service-install.js",
@@ -20,7 +29,7 @@
     "express": "^4.21.2",
     "multer": "^2.2.0",
     "node-windows": "^1.0.0-beta.8",
-    "nodemailer": "^9.0.3",
+    "nodemailer": "^10.6.7",
     "pdfjs-dist": "^4.10.38",
     "tesseract.js": "^7.0.0"
   }

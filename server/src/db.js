@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { mkdirSync, accessSync, constants, readdirSync, statSync, statfsSync } from 'node:fs';
+import { STAGES } from './stages.js';   // pure data module — the source of truth for the 39 stages
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -536,6 +537,24 @@ export function initSchema() {
   // The date the report was pulled from the bureau. Distinct from created_at (when staff
   // keyed it in): the bank judges a bureau report by how recent the PULL is.
   addColumn('bureau_reports', 'report_date', 'report_date TEXT');
+  // Mirror the 39 stage definitions from stages.js into the stages table.
+  //
+  // Nothing READS this table — the app takes stage definitions from stages.js at runtime.
+  // It exists only so `cases.current_stage_seq REFERENCES stages(seq)` can be satisfied.
+  // Until now only seed.js filled it, which meant a brand-new database had zero stage rows
+  // and every "create case" failed with `FOREIGN KEY constraint failed` (HTTP 500). The only
+  // way to get a working app was `npm run seed`, which wipes everything — useless on a
+  // database with real cases in it. Doing it here makes a fresh clone work straight away.
+  //
+  // Upsert, never INSERT OR REPLACE: replace would DELETE the row first, and live cases
+  // reference it. ON CONFLICT ... DO UPDATE touches no foreign key.
+  const insStage = db.prepare(`INSERT INTO stages (seq,name,phase,owner_role,sla_hours,wait,approval)
+                               VALUES (?,?,?,?,?,?,?)
+                               ON CONFLICT(seq) DO UPDATE SET
+                                 name=excluded.name, phase=excluded.phase, owner_role=excluded.owner_role,
+                                 sla_hours=excluded.sla_hours, wait=excluded.wait, approval=excluded.approval`);
+  for (const s of STAGES) insStage.run(s.seq, s.name, s.phase, s.ownerRole, s.slaHours, s.wait, s.approval ? 1 : 0);
+
   // Seed the first connector partner so the "Share with partner" picker has something.
   const hasGrowth = db.prepare('SELECT id FROM partners WHERE name = ?').get('Growth Financial Services');
   if (!hasGrowth) db.prepare('INSERT INTO partners (name, active, created_at) VALUES (?, 1, ?)').run('Growth Financial Services', new Date().toISOString());

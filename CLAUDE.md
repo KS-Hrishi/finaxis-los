@@ -45,6 +45,11 @@ prod) and a plain `npm run build` is safe again. If anyone re-adds that file, re
 build too: use `VITE_API_BASE= npm run build`. `dev:safe` is immune either way — it sets the
 variable in the environment, which Vite gives priority over `.env.local` (verified via `loadEnv`).
 
+**Node 24+ is a hard floor** (`node:sqlite`). `engines` only makes npm warn, and the real failure
+happens while Node *resolves* the module graph — before any app code could print a hint — so
+`dev`/`start`/`seed`/`backup`/`set-user` each run `src/scripts/check-node.js` first via npm `pre*`
+hooks and exit 1 with a plain-English message instead of `Cannot find module 'node:sqlite'`.
+
 Server-side scripts (`cd server`):
 ```bash
 npm run set-user -- <email> "<Name>" <Role> <password>   # create/update a user
@@ -85,7 +90,7 @@ server, no Docker, no cloud account. **The entire system is a folder + `app.db`.
 ```
 server/src/
   index.js        Express app + ALL routes (single file, ~900 lines)
-  db.js           SQLite schema + idempotent migrations (runs on every boot)
+  db.js           SQLite schema + idempotent migrations (runs on every boot) + the stage mirror
   stages.js       The 39 stages + per-stage subtask checklists (185 items)
   status.js       Traffic-light computation
   permissions.js  Role matrix (multi-role aware)
@@ -137,6 +142,13 @@ editor flags `.css` imports (ts2882), though the build is unaffected.
 
 **39-stage workflow** (`stages.js`) — each stage has a `phase`, an `ownerRole`, `slaHours`,
 a `wait` type (`none`/`client`/`bank`), and an `approval` flag. Stage order *is* the process.
+⚠️ **`stages.js` is the single source of truth; the `stages` TABLE is only a mirror** that exists so
+`cases.current_stage_seq REFERENCES stages(seq)` can be satisfied — nothing reads it (no `FROM
+stages` anywhere). `db.js` upserts all 39 rows on **every boot** (`ON CONFLICT(seq) DO UPDATE`, never
+`INSERT OR REPLACE` — replace would delete a row that live cases reference). Before 18 Dec 2026 only
+`seed.js` filled it, so a brand-new database had **zero** stage rows and every case creation died
+with `FOREIGN KEY constraint failed` (HTTP 500) — the only cure was `seed`, which wipes everything.
+A fresh clone now works immediately; add a stage to `stages.js` and the mirror follows on restart.
 
 **Traffic lights** — computed, never stored. Precedence:
 `🟣 approval > 🔴 critical (>72h over) > 🟠 delayed > 🟡 due today > 🔵/⚫ waiting > 🟢 on time`.
@@ -241,6 +253,12 @@ constraints, so first null out `stage_history.moved_by`, `tasks.owner_id`,
 ## Email — Microsoft Graph (not SMTP)
 
 `mailer.js` auto-selects: **Graph → SMTP → log file**. All app code just calls `sendMail()`.
+The log fallback writes **`mail.log` inside `DATA_DIR`** (imported from `db.js`, not re-derived) —
+it was a hardcoded `server/data/mail.log`, so the data move on 18 Dec left it pointing at a folder
+that no longer exists and, because the write is best-effort, the whole fallback failed **silently**.
+It now reports a broken log path once instead of swallowing the error.
+⚠️ **Scripts that import `mailer.js` pick up the live `server/.env` and really send.** Clear
+`GRAPH_*` in-process before importing it in any test, or you will email a live mailbox.
 
 We use **Microsoft Graph OAuth2** because the M365 tenant has **Security Defaults enabled**,
 which blocks SMTP AUTH outright (`535 5.7.139 ... locked by your organization's security
