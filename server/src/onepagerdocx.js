@@ -104,8 +104,12 @@ export function buildOnePagerDocx(data) {
     const METRICS = [
       ['net_sales', 'Sales'],
       ['sales_growth_pct', 'Sales Growth (%)'], // derived — the importer skips this row
-      ['pbt', 'Net Profit Before Tax'], ['pat', 'Profit After Tax'],
+      // No PAT row (removed on request, Dec 2026): with tax left blank PAT is derived and
+      // simply repeats NPBT, which misleads on a lender-facing brief. The importer still
+      // reads a PAT row from older files, so re-importing those keeps working.
+      ['pbt', 'Net Profit Before Tax'],
       ['depreciation', 'Depreciation'], ['interest', 'Interest'],
+      ['capital', 'Capital'], // keep the label in step with FIN_LABELS in onepagerimport.js
       ['inventory', 'Stock'], ['receivables', 'Sundry Debtors'], ['creditors', 'Sundry Creditors'],
     ];
     for (const [key, label] of METRICS) {

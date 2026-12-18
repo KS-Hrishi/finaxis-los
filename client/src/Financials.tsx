@@ -32,8 +32,8 @@ const GROUPS: { title: string; fields: [string, string][] }[] = [
 const OP_GROUPS: typeof GROUPS = [
   { title: 'Key Financial Profile', fields: [
     ['net_sales', 'Sales / Turnover'], ['pbt', 'Net Profit Before Tax (NPBT)'],
-    ['pat', 'Profit After Tax (PAT)'], ['depreciation', 'Depreciation'],
-    ['interest', 'Interest on Loan'], ['inventory', 'Stock'],
+    ['depreciation', 'Depreciation'], ['interest', 'Interest on Loan'],
+    ['capital', 'Capital'], ['inventory', 'Stock'],
     ['receivables', 'Sundry Debtors'], ['creditors', 'Sundry Creditors'],
   ] },
 ];
@@ -77,8 +77,8 @@ export function FinancialsEditor({ clientId, canEdit = true, variant = 'full' }:
               {variant === 'onepager' ? (
                 <tr>
                   <th>FY</th><th>Type</th><th className="num">Sales</th><th className="num">NPBT</th>
-                  <th className="num">PAT</th><th className="num">Stock</th><th className="num">Debtors</th>
-                  <th className="num">Creditors</th>{canEdit && <th></th>}
+                  <th className="num">Stock</th><th className="num">Debtors</th>
+                  <th className="num">Creditors</th><th className="num">Capital</th>{canEdit && <th></th>}
                 </tr>
               ) : (
                 <tr>
@@ -97,10 +97,10 @@ export function FinancialsEditor({ clientId, canEdit = true, variant = 'full' }:
                   {variant === 'onepager' ? (
                     <>
                       <td className="num">{fmt(y.pbt)}</td>
-                      <td className="num">{fmt(y.pat)}</td>
                       <td className="num">{fmt(y.inventory)}</td>
                       <td className="num">{fmt(y.receivables)}</td>
                       <td className="num">{fmt(y.creditors)}</td>
+                      <td className="num">{fmt(y.capital)}</td>
                     </>
                   ) : (
                     <>

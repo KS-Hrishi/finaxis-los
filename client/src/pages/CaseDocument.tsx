@@ -742,8 +742,8 @@ function OnePager({ d, c, cl, years }: any) {
 
       <YearTable years={years} title="2. Key Financial Profile" rows={[
         ['net_sales', 'Sales'], ['sales_growth_pct', 'Sales Growth (%)'],
-        ['pbt', 'Net Profit Before Tax'], ['pat', 'Profit After Tax'],
-        ['depreciation', 'Depreciation'], ['interest', 'Interest'],
+        ['pbt', 'Net Profit Before Tax'],
+        ['depreciation', 'Depreciation'], ['interest', 'Interest'], ['capital', 'Capital'],
         ['inventory', 'Stock'], ['receivables', 'Sundry Debtors'], ['creditors', 'Sundry Creditors'],
       ]} />
       {!years.length && (

@@ -151,6 +151,8 @@ const FIN_LABELS = [
   [/stock|inventory/i, 'inventory'],
   [/debtors|receivab/i, 'receivables'],
   [/creditors|payab/i, 'creditors'],
+  // "Capital", "Proprietor's Capital", "Share Capital"... but never "Working Capital ..."
+  [/^(?!.*working).*capital/i, 'capital'],
 ];
 
 const matchLabel = (pairs, label) => {

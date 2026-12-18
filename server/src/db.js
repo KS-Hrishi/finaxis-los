@@ -570,6 +570,11 @@ export function initSchema() {
                                  sla_hours=excluded.sla_hours, wait=excluded.wait, approval=excluded.approval`);
   for (const s of STAGES) insStage.run(s.seq, s.name, s.phase, s.ownerRole, s.slaHours, s.wait, s.approval ? 1 : 0);
 
+  // One Pager Key Financial Profile: the proprietor's / partners' / share capital for the year.
+  // Its own column rather than net_worth - for a company the two differ (reserves), and the
+  // CMA's TOL/TNW ratio must not change because someone filled in a One Pager figure.
+  addColumn('financials', 'capital', 'capital REAL');
+
   // Which connector sourced the case. Plain INTEGER (like bureau_reports.promoter_id):
   // optional, and deleting a connector must never take a case with it.
   addColumn('cases', 'connector_id', 'connector_id INTEGER');

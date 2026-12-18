@@ -553,7 +553,15 @@ top-5 buyers/suppliers · existing loan obligations · credit-bureau summary. Fu
   clients/promoters/cases/financials (growth % from `buildCma`). Empty datasets render as formatted
   empty tables with a screen-only (`no-print`) hint. GST prints the two most recent FYs side by
   side, blank months as "Nil". The One Pager popup from `FinancialsEditor` (`variant="onepager"`)
-  shows only the Key Financial Profile fields; the Overview tab keeps the full CMA set.
+  shows only the Key Financial Profile fields; the Overview tab keeps the full CMA set. **PAT is deliberately
+  absent from every One Pager surface** (entry table, year form, printed document, Word export —
+  removed on request, Dec 2026: with tax blank it is derived and just repeats NPBT). The importer
+  still reads a PAT row from older .docx files and the CMA/Overview still use `financials.pat`. **Capital**
+  (`financials.capital`, added Dec 2026 on request) is the opposite case: a One Pager-only figure -
+  entered in the One Pager year form, shown in its table, printed in Key Financial Profile directly
+  below Interest (same order in the form and the Word export), exported to Word and re-imported (`FIN_LABELS` matches any "...Capital" label except
+  "Working Capital"). It is its own column, **not** `net_worth`, feeds no CMA ratio, and a blank
+  stays NULL (`buildCma` passes it through un-coerced) so the brief never prints an invented 0.
 - **Import from existing One Pager (.docx)** — "⬆ Import from .docx" on the One Pager data screen
   (case tab + sidebar tool). Staff upload the firm's standard One Pager Word file (the UNIQUO-style
   template); **`server/src/onepagerimport.js`** (pure; reuses `unzip.js`, no new dep) walks

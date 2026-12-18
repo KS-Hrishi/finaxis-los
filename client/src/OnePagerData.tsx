@@ -63,8 +63,8 @@ export function OnePagerData({ client, caseId, reload }: { client: any; caseId?:
 
       <div className="card card-pad" style={{ marginBottom: 18 }}>
         <div className="muted" style={{ fontSize: 12, marginBottom: 10 }}>
-          Feeds the <b>Key Financial Profile</b> section (Sales, growth %, NPBT, PAT, depreciation,
-          interest, stock, debtors, creditors — one column per FY). Shared with the CMA: this is the
+          Feeds the <b>Key Financial Profile</b> section (Sales, growth %, NPBT, depreciation,
+          interest, stock, debtors, creditors, capital — one column per FY). Shared with the CMA: this is the
           same <b>Financials by Year</b> data as on the Overview tab.
         </div>
         <FinancialsEditor clientId={clientId} variant="onepager" />

@@ -79,6 +79,9 @@ export function deriveYear(row) {
     // Balance sheet
     net_worth: round(netWorth), term_liabilities: round(termLiabilities),
     fixed_assets: round(fixedAssets), other_non_current_assets: round(otherNCA),
+    // Entered for the One Pager only; feeds no ratio. Blank stays null so the brief
+    // prints an empty cell instead of an invented zero.
+    capital: row.capital === null || row.capital === undefined || row.capital === '' ? null : round(n(row.capital)),
     // Assessment
     working_capital_gap: round(workingCapitalGap),
     mpbf_method_1: round(mpbfMethod1),

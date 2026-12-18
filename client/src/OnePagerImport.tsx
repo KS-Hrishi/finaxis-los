@@ -12,7 +12,7 @@ const FISCAL_MONTHS = ['April', 'May', 'June', 'July', 'August', 'September', 'O
 const FIN_METRICS: [string, string][] = [
   ['net_sales', 'Sales / Turnover'], ['pbt', 'NPBT'], ['pat', 'PAT'],
   ['depreciation', 'Depreciation'], ['interest', 'Interest on Loan'], ['inventory', 'Stock'],
-  ['receivables', 'Sundry Debtors'], ['creditors', 'Sundry Creditors'],
+  ['receivables', 'Sundry Debtors'], ['creditors', 'Sundry Creditors'], ['capital', 'Capital'],
 ];
 const KINDS = ['audited', 'actual', 'estimate', 'projection'];
 

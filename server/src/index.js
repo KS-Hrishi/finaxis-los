@@ -1599,6 +1599,7 @@ const FIN_FIELDS = [
   'inventory', 'receivables', 'cash_bank', 'other_current_assets',
   'creditors', 'bank_borrowings', 'other_current_liabilities',
   'net_worth', 'term_liabilities', 'fixed_assets', 'other_non_current_assets',
+  'capital',
 ];
 
 app.get('/api/clients/:id/financials', (req, res) => {
@@ -1786,7 +1787,7 @@ app.post('/api/clients/:id/one-pager/import', (req, res) => {
 const OP_PROFILE_FIELDS = ['name', 'constitution', 'address', 'incorp_date', 'business_nature',
   'current_banker', 'operating_account', 'loan_requirement'];
 const OP_FIN_FIELDS = ['kind', 'net_sales', 'pbt', 'pat', 'depreciation', 'interest',
-  'inventory', 'receivables', 'creditors'];
+  'inventory', 'receivables', 'creditors', 'capital'];
 const OP_LISTS = [
   { key: 'collaterals', table: 'collaterals', fields: ['property_details', 'status', 'value_low', 'value_high'], requires: 'property_details' },
   { key: 'buyers', table: 'trade_parties', fields: ['name', 'outstanding', 'as_on'], requires: 'name', kind: 'buyer' },
