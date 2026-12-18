@@ -26,3 +26,11 @@ demo/
 # Untracked by choice — if it ever becomes real work, track it deliberately:
 #   git add -f aspnet/   (and narrow this rule to aspnet/src/**/bin, obj)
 aspnet/
+
+# Real borrower One Pagers kept on this machine as .docx test fixtures for the
+# import/round-trip path (UNIQUO, Rishabh Polyhouse, HRS Enterprises). They carry
+# client names, turnover, collateral and bureau details, and git history is
+# effectively permanent — so they stay local. The importer is exercised by the
+# table STRUCTURE, not the content: a redacted copy works just as well if a
+# fixture ever needs to travel with the code.
+docs/*.docx

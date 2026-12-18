@@ -540,7 +540,10 @@ top-5 buyers/suppliers · existing loan obligations · credit-bureau summary. Fu
   `one_pager_files` table (UUID name in uploads/), shown as a "Source documents" card with
   download/delete (`GET /api/clients/:id/one-pager/files`, `GET`/`DELETE /api/one-pager-files/:id`);
   client delete also purges these from disk. Sample templates to test against live in `docs/`
-  (UNIQUO / Rishabh Polyhouse / HRS Enterprises `.docx`).
+  (UNIQUO / Rishabh Polyhouse / HRS Enterprises `.docx`) — **gitignored on purpose**: they are real
+  borrower briefs (names, turnover, collateral, bureau detail) and git history is permanent, so they
+  exist only on this machine. A fresh clone has no fixtures; the importer only needs the table
+  *structure*, so write a redacted .docx rather than committing a client's.
 - **Standalone generator (no case)** — sidebar "One Pager" (`/one-pager`, `pages/OnePagerTool.tsx`):
   pick a client (or **+ New client** via the case-less `POST /api/clients`, `can.create`-gated) and
   the same `OnePagerData` editor mounts (selection survives in `?client=ID`). With no case there's
