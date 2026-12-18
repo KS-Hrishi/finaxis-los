@@ -11,6 +11,7 @@ export const DB_PATH = join(dataDir, 'app.db');
 export const db = new DatabaseSync(DB_PATH);
 
 db.exec('PRAGMA journal_mode = WAL;');
+
 db.exec('PRAGMA foreign_keys = ON;');
 
 export const SCHEMA = `
@@ -356,6 +357,92 @@ CREATE TABLE IF NOT EXISTS upload_link_docs (
   document_id INTEGER NOT NULL REFERENCES documents(id)
 );
 CREATE INDEX IF NOT EXISTS idx_upload_link_docs ON upload_link_docs(link_id);
+
+-- ===== One Pager (lender-facing borrower brief) =====
+-- All client-scoped, staff-entered datasets that the generated One Pager document
+-- renders. Everything else the One Pager needs comes from clients/promoters/cases/financials.
+
+-- Month-wise GSTR-3B turnover. fiscal_month: 1 = April ... 12 = March.
+CREATE TABLE IF NOT EXISTS gst_turnover (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  fy TEXT NOT NULL,                 -- e.g. "2024-25"
+  fiscal_month INTEGER NOT NULL,    -- 1=Apr ... 12=Mar
+  amount REAL,
+  created_at TEXT,
+  UNIQUE(client_id, fy, fiscal_month)
+);
+CREATE INDEX IF NOT EXISTS idx_gst_turnover_client ON gst_turnover(client_id);
+
+-- Collateral offered. A market-value range renders "low - high"; a single value when only low is set.
+CREATE TABLE IF NOT EXISTS collaterals (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  property_details TEXT,
+  status TEXT,                      -- e.g. Self-occupied / Rented / Vacant
+  value_low REAL,
+  value_high REAL,
+  created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_collaterals_client ON collaterals(client_id);
+
+-- Top buyers and suppliers. kind = buyer | supplier; the document shows the top 5 by outstanding.
+CREATE TABLE IF NOT EXISTS trade_parties (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  kind TEXT NOT NULL,               -- buyer | supplier
+  name TEXT NOT NULL,
+  outstanding REAL,
+  as_on TEXT,                       -- the "as on" date for the outstanding figure
+  created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_trade_parties_client ON trade_parties(client_id);
+
+-- Existing loan obligations across banks/NBFCs.
+CREATE TABLE IF NOT EXISTS loan_obligations (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  bank TEXT,
+  loan_type TEXT,                   -- e.g. CC / Term Loan / LAP
+  amount REAL,                      -- sanctioned loan amount
+  outstanding_amount REAL,          -- current outstanding
+  emi REAL,
+  start_date TEXT,
+  collateral_value REAL,
+  created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_loan_obligations_client ON loan_obligations(client_id);
+
+-- Credit bureau summary. bureau = CIBIL | CRIF | Experian | Equifax.
+-- One row per bureau PER PERSON: promoter_id links the report to a promoter/proprietor
+-- (plain INTEGER, nulled when the promoter is deleted; NULL = not linked to a person).
+CREATE TABLE IF NOT EXISTS bureau_reports (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  promoter_id INTEGER,
+  bureau TEXT NOT NULL,
+  score TEXT,
+  dpd_lt_90 TEXT,                   -- accounts/remarks with DPD under 90 days
+  dpd_gt_90 TEXT,                   -- accounts/remarks with DPD 90+ days
+  remarks TEXT,
+  report_date TEXT,                 -- when the report was pulled from the bureau (the "as on"
+                                    -- date the bank reads); created_at is when it was keyed in
+  created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bureau_reports_client ON bureau_reports(client_id);
+
+-- Source .docx files uploaded to the One Pager importer. Kept (UUID name in uploads/) so
+-- staff can re-open the original document the data was imported from.
+CREATE TABLE IF NOT EXISTS one_pager_files (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  file_name TEXT NOT NULL,            -- original name, for display/download
+  file_path TEXT NOT NULL,            -- generated name on disk under uploads/
+  size INTEGER,
+  uploaded_by INTEGER REFERENCES users(id),
+  uploaded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_one_pager_files_client ON one_pager_files(client_id);
 `;
 
 export function initSchema() {
@@ -394,6 +481,23 @@ export function initSchema() {
   // Marks a file uploaded by a client through a no-login upload link (NULL = staff upload).
   // Lets the client portal show only the client's own files, scoped to their link.
   addColumn('document_files', 'upload_link_id', 'upload_link_id INTEGER');
+  // One Pager: the long nature-of-business paragraph (industry stays the short tag)
+  // and the operating bank account particulars line.
+  addColumn('clients', 'business_nature', 'business_nature TEXT');
+  addColumn('clients', 'operating_account', 'operating_account TEXT');
+  // Standalone One Pager (no case yet): the loan-requirement line the case would normally provide.
+  addColumn('clients', 'loan_requirement', 'loan_requirement TEXT');
+  // One Pager Brief Profile prints the proprietor/promoter line with age, per the sample
+  // ("Mrs. ... (100% ownership), aged 56 years").
+  addColumn('promoters', 'age', 'age INTEGER');
+  // One Pager loan obligations: current outstanding, alongside the sanctioned amount.
+  addColumn('loan_obligations', 'outstanding_amount', 'outstanding_amount REAL');
+  // One Pager credit bureau: a report belongs to a promoter/proprietor — the document
+  // prints one bureau table per person, like the firm's template.
+  addColumn('bureau_reports', 'promoter_id', 'promoter_id INTEGER');
+  // The date the report was pulled from the bureau. Distinct from created_at (when staff
+  // keyed it in): the bank judges a bureau report by how recent the PULL is.
+  addColumn('bureau_reports', 'report_date', 'report_date TEXT');
   // Seed the first connector partner so the "Share with partner" picker has something.
   const hasGrowth = db.prepare('SELECT id FROM partners WHERE name = ?').get('Growth Financial Services');
   if (!hasGrowth) db.prepare('INSERT INTO partners (name, active, created_at) VALUES (?, 1, ?)').run('Growth Financial Services', new Date().toISOString());

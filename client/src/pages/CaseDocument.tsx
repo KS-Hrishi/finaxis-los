@@ -13,6 +13,7 @@ const TITLES: Record<string, string> = {
   'project-report': 'Project Report',
   'document-register': 'Document Register',
   'pendency-register': 'Pendency Register',
+  'one-pager': 'One Pager',
 };
 
 // pendency status → printable label
@@ -31,15 +32,19 @@ const fmtSize = (b: any) => {
 const regStatus = (d: any) =>
   d.files.length > 0 ? 'Collected' : (d.status && d.status !== 'pending' ? d.status[0].toUpperCase() + d.status.slice(1) : 'Pending');
 
-export default function CaseDocument() {
-  const { id, type = 'credit-note' } = useParams();
+export default function CaseDocument({ standalone = false }: { standalone?: boolean }) {
+  // standalone = the client-scoped One Pager (no case): /clients/:id/document/one-pager
+  const params = useParams();
+  const id = params.id;
+  const type = standalone ? 'one-pager' : params.type || 'credit-note';
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState('');
 
   useEffect(() => {
     setD(null); setErr('');
-    api.get<any>(`/cases/${id}/document/${type}`).then(setD).catch((e) => setErr(e.message));
-  }, [id, type]);
+    const url = standalone ? `/clients/${id}/document/one-pager` : `/cases/${id}/document/${type}`;
+    api.get<any>(url).then(setD).catch((e) => setErr(e.message));
+  }, [id, type, standalone]);
 
   if (err) return <div className="empty">{err}</div>;
   if (!d) return <Spinner />;
@@ -75,10 +80,16 @@ export default function CaseDocument() {
   return (
     <div className="print-page">
       <div className="no-print flex gap8 wrap" style={{ marginBottom: 16 }}>
-        <Link to={`/cases/${c.id}`} className="btn btn-sm">← Back to case</Link>
-        {Object.entries(TITLES).map(([k, label]) => (
-          <Link key={k} to={`/cases/${c.id}/document/${k}`} className={`btn btn-sm ${type === k ? 'btn-primary' : ''}`}>{label}</Link>
-        ))}
+        {standalone ? (
+          <Link to={`/one-pager?client=${cl.id}`} className="btn btn-sm">← Back to One Pager tool</Link>
+        ) : (
+          <>
+            <Link to={`/cases/${c.id}`} className="btn btn-sm">← Back to case</Link>
+            {Object.entries(TITLES).map(([k, label]) => (
+              <Link key={k} to={`/cases/${c.id}/document/${k}`} className={`btn btn-sm ${type === k ? 'btn-primary' : ''}`}>{label}</Link>
+            ))}
+          </>
+        )}
         <div style={{ flex: 1 }} />
         {type === 'cma' && years.length > 0 && <button className="btn btn-sm" onClick={exportCsv}>⬇ CSV</button>}
         {type === 'document-register' && <button className="btn btn-sm" onClick={exportRegisterCsv}>⬇ CSV</button>}
@@ -89,7 +100,9 @@ export default function CaseDocument() {
       {type !== 'document-register' && type !== 'pendency-register' && !d.has_financials && (
         <div className="no-print" style={{ background: 'var(--l-yellow-bg)', color: 'var(--l-yellow)', padding: 12, borderRadius: 8, fontSize: 13, marginBottom: 16, fontWeight: 500 }}>
           ⚠️ No yearly financials captured for this client, so the financial sections below are empty.
-          Add them on the case Overview tab (Financials by Year) — a CMA needs at least 2 actual years plus a projection.
+          {standalone
+            ? ' Add them under Financials by Year on the One Pager tool.'
+            : ' Add them on the case Overview tab (Financials by Year) — a CMA needs at least 2 actual years plus a projection.'}
         </div>
       )}
 
@@ -100,21 +113,25 @@ export default function CaseDocument() {
           <div className="pr-title">{TITLES[type]}</div>
           <div className="pr-sub">FinAxis Wealth &amp; Finance · Generated {fmtDate(d.generated_at)} by {d.generated_by}</div>
         </div>
-        <div style={{ textAlign: 'right' }}>
-          <div className="pr-code">{c.code}</div>
-          <div className="pr-sub">{c.risk_grade} risk</div>
-        </div>
+        {!standalone && (
+          <div style={{ textAlign: 'right' }}>
+            <div className="pr-code">{c.code}</div>
+            <div className="pr-sub">{c.risk_grade} risk</div>
+          </div>
+        )}
       </div>
 
       <div className="pr-client">
         <div>
           <div className="pr-cname">{cl.name}</div>
-          <div className="pr-sub">{cl.constitution} · {cl.industry} · {cl.vintage_years} yrs vintage</div>
+          <div className="pr-sub">{[cl.constitution, cl.industry, cl.vintage_years ? `${cl.vintage_years} yrs vintage` : ''].filter(Boolean).join(' · ')}</div>
         </div>
-        <div style={{ textAlign: 'right' }}>
-          <div className="pr-cname">{inr(c.amount_sought)}</div>
-          <div className="pr-sub">{c.product} · {c.purpose}</div>
-        </div>
+        {!standalone && (
+          <div style={{ textAlign: 'right' }}>
+            <div className="pr-cname">{inr(c.amount_sought)}</div>
+            <div className="pr-sub">{c.product} · {c.purpose}</div>
+          </div>
+        )}
       </div>
 
       {type === 'credit-note' && <CreditNote c={c} cl={cl} years={years} a={a} />}
@@ -122,9 +139,10 @@ export default function CaseDocument() {
       {type === 'project-report' && <ProjectReport c={c} cl={cl} years={years} a={a} />}
       {type === 'document-register' && <DocumentRegister c={c} />}
       {type === 'pendency-register' && <PendencyRegister pendencies={d.pendencies || []} />}
+      {type === 'one-pager' && <OnePager d={d} c={c} cl={cl} years={years} />}
 
       <div className="pr-foot">
-        Prepared by FinAxis Wealth &amp; Finance · Confidential — for internal and lender use only · {c.code}
+        Prepared by FinAxis Wealth &amp; Finance · Confidential — for internal and lender use only{c.code ? ` · ${c.code}` : ''}
         <br />Figures are as captured in the case file and must be verified against source documents before submission.
       </div>
     </div>
@@ -492,7 +510,8 @@ function Cma({ years, a }: any) {
 // ---------------- Project Report ----------------
 function ProjectReport({ c, cl, years, a }: any) {
   const latest = years[years.length - 1];
-  const firstActual = years.find((y: any) => y.kind === 'actual');
+  // 'audited' counts as an actual year (it's an audited actual, not a forecast)
+  const firstActual = years.find((y: any) => y.kind === 'actual' || y.kind === 'audited');
   return (
     <>
       <section className="pr-full">
@@ -576,6 +595,269 @@ function ProjectReport({ c, cl, years, a }: any) {
         <div><div className="pr-sign-line" />Prepared by — {c.ca_name || 'Chartered Accountant'}</div>
         <div><div className="pr-sign-line" />For {cl.name}</div>
       </div>
+    </>
+  );
+}
+
+// ---------------- One Pager ----------------
+// Lender-facing borrower brief (modelled on the firm's Word template): Brief Profile,
+// Key Financial Profile, month-wise GST turnover, collateral, top-5 buyers/suppliers,
+// existing loan obligations and the credit-bureau summary. Every figure is staff-entered
+// on the case's "One Pager" tab or derived from stored data — nothing is estimated.
+
+const FISCAL_MONTHS = ['April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December', 'January', 'February', 'March'];
+const BUREAUS = ['CIBIL', 'CRIF', 'Experian', 'Equifax'];
+
+// a market value that may be a range: "low – high", a single figure, or —
+const rangeVal = (low: any, high: any) => {
+  if (low == null && high == null) return '—';
+  if (low != null && high != null) return `${n(low)} – ${n(high)}`;
+  return n(low ?? high);
+};
+
+const EmptyHint = ({ what }: { what: string }) => (
+  <div className="no-print faint" style={{ fontSize: 11.5, marginTop: 4 }}>
+    No {what} captured yet — add it on the 📄 One Pager data-entry screen (case tab or sidebar tool).
+  </div>
+);
+
+function OnePager({ d, c, cl, years }: any) {
+  const gst: any[] = d.gst_turnover || [];
+  const collaterals: any[] = d.collaterals || [];
+  const parties: any[] = d.trade_parties || [];
+  const loans: any[] = d.loan_obligations || [];
+  const bureaus: any[] = d.bureau_reports || [];
+
+  // ----- Brief Profile derivations -----
+  // "Mrs. Nisha Anupam Shukla (100% ownership), aged 56 years" — per the sample document
+  const promoterLine = (c.promoters as any[])
+    .map((p) => `${p.name}${p.shareholding_pct != null ? ` (${p.shareholding_pct}% ownership)` : ''}${p.age != null ? `, aged ${p.age} years` : ''}`)
+    .join('; ');
+  const loanBanks = [...new Set(loans.map((l) => l.bank).filter(Boolean))];
+  const bankers = [...new Set([cl.current_banker, ...loanBanks].filter(Boolean))].join(', ');
+  // Composed from the case; with no case (standalone One Pager) the client's own
+  // loan_requirement text stands in.
+  const loanReq = c.amount_sought != null || c.product
+    ? [inr(c.amount_sought), c.product, c.bank ? `proposed with ${c.bank}` : '', c.purpose ? `for ${String(c.purpose).toLowerCase()}` : '']
+        .filter(Boolean).join(' · ')
+    : (cl.loan_requirement || '—');
+
+  // ----- GST: two most recent FYs side by side, Apr→Mar -----
+  const gstFys = [...new Set(gst.map((g) => g.fy))].sort().slice(-2);
+  const gstAmt = (fy: string, m: number) => gst.find((g) => g.fy === fy && g.fiscal_month === m)?.amount;
+  const gstTotal = (fy: string) => gst.filter((g) => g.fy === fy && g.amount != null).reduce((s, g) => s + Number(g.amount), 0);
+
+  // ----- Top-5 buyers / suppliers by outstanding -----
+  const top5 = (kind: string) => [...parties.filter((p) => p.kind === kind)]
+    .sort((a, b) => (Number(b.outstanding) || 0) - (Number(a.outstanding) || 0)).slice(0, 5);
+  const PartyTable = ({ kind, title }: { kind: string; title: string }) => {
+    const rows = top5(kind);
+    const total = rows.reduce((s, p) => s + (Number(p.outstanding) || 0), 0);
+    const asOn = rows.map((p) => p.as_on).find(Boolean);
+    return (
+      <section>
+        <h4>{title}{asOn ? ` (as on ${fmtDate(asOn)})` : ''}</h4>
+        <table className="pr-table">
+          <thead><tr><th style={{ width: 24 }}>#</th><th>Name</th><th className="right">Outstanding</th><th className="right" style={{ width: 80 }}>% of Top 5</th></tr></thead>
+          <tbody>
+            {rows.map((p, i) => (
+              <tr key={p.id}>
+                <td>{i + 1}</td><td>{p.name}</td>
+                <td className="right">{n(p.outstanding)}</td>
+                <td className="right">{total && p.outstanding != null ? `${((Number(p.outstanding) / total) * 100).toFixed(2)}%` : '—'}</td>
+              </tr>
+            ))}
+            {rows.length > 0 && (
+              <tr style={{ fontWeight: 600 }}><td /><td>Total</td><td className="right">{n(total)}</td><td className="right">100.00%</td></tr>
+            )}
+            {!rows.length && <tr><td colSpan={4} className="muted">— none recorded —</td></tr>}
+          </tbody>
+        </table>
+        {!rows.length && <EmptyHint what={`${kind}s`} />}
+      </section>
+    );
+  };
+
+  // ----- Loan obligation totals -----
+  const lTotal = (k: string) => loans.filter((l) => l[k] != null).reduce((s, l) => s + Number(l[k]), 0);
+
+  // ----- Collateral totals (as a range when any high value is set) -----
+  const colLow = collaterals.reduce((s, x) => s + (Number(x.value_low) || 0), 0);
+  const colHigh = collaterals.reduce((s, x) => s + (Number(x.value_high ?? x.value_low) || 0), 0);
+
+  // One bureau table per person (promoter), like the firm's template; rows not linked
+  // to a person get their own unlabelled table.
+  const promoterIds = new Set((c.promoters as any[]).map((p) => p.id));
+  const unassignedBureaus = bureaus.filter((r) => r.promoter_id == null || !promoterIds.has(r.promoter_id));
+  // report_date = when the bureau was pulled (what a lender judges); created_at = when it
+  // was keyed in here. Both print under the person's name, never inside it.
+  const BureauDates = ({ rows }: { rows: any[] }) => {
+    const pulled = rows.map((r) => r.report_date).find(Boolean);
+    const keyed = rows.map((r) => r.created_at).filter(Boolean).sort()[0];
+    if (!pulled && !keyed) return null;
+    return (
+      <div className="muted" style={{ fontSize: 10.5, margin: '0 0 3px' }}>
+        {[pulled && `Report as on ${fmtDate(pulled)}`, keyed && `Recorded ${fmtDate(keyed)}`].filter(Boolean).join(' · ')}
+      </div>
+    );
+  };
+  const BureauTable = ({ rows }: { rows: any[] }) => {
+    const canon = BUREAUS.map((b) => rows.find((r) => String(r.bureau).toLowerCase() === b.toLowerCase()) || { bureau: b });
+    const extras = rows.filter((r) => !BUREAUS.some((b) => b.toLowerCase() === String(r.bureau).toLowerCase()));
+    return (
+      <table className="pr-table" style={{ marginBottom: 8 }}>
+        <thead>
+          <tr><th style={{ width: 110 }}>Bureau</th><th className="right" style={{ width: 70 }}>Score</th><th>DPD &lt; 90 days</th><th>DPD &gt; 90 days</th><th>Remarks</th></tr>
+        </thead>
+        <tbody>
+          {[...canon, ...extras].map((r: any, i) => (
+            <tr key={r.id ?? `b${i}`}>
+              <td>{r.bureau}</td><td className="right">{r.score ?? '—'}</td>
+              <td>{r.dpd_lt_90 ?? '—'}</td><td>{r.dpd_gt_90 ?? '—'}</td><td>{r.remarks ?? '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  };
+
+  return (
+    <>
+      <section className="pr-full">
+        <h4>1. Brief Profile</h4>
+        <table className="pr-table">
+          <tbody>
+            <tr><td style={{ width: 220, fontWeight: 600 }}>Name of the Borrower</td><td>{cl.name}</td></tr>
+            <tr><td style={{ fontWeight: 600 }}>Promoters / Proprietor</td><td>{promoterLine || '—'}</td></tr>
+            <tr><td style={{ fontWeight: 600 }}>Constitution</td><td>{cl.constitution || '—'}</td></tr>
+            <tr><td style={{ fontWeight: 600 }}>Registered Address</td><td>{cl.address || '—'}</td></tr>
+            <tr><td style={{ fontWeight: 600 }}>Date of Commencement</td><td>{cl.incorp_date ? fmtDate(cl.incorp_date) : (cl.vintage_years ? `In business ${cl.vintage_years} years` : '—')}</td></tr>
+            <tr><td style={{ fontWeight: 600 }}>Nature of Business</td><td>{cl.business_nature || cl.industry || '—'}</td></tr>
+            <tr><td style={{ fontWeight: 600 }}>Existing Bankers</td><td>{bankers || '—'}</td></tr>
+            <tr><td style={{ fontWeight: 600 }}>Bank Particulars (operating account)</td><td>{cl.operating_account || '—'}</td></tr>
+            <tr><td style={{ fontWeight: 600 }}>Loan Requirement</td><td>{loanReq}</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <YearTable years={years} title="2. Key Financial Profile" rows={[
+        ['net_sales', 'Sales'], ['sales_growth_pct', 'Sales Growth (%)'],
+        ['pbt', 'Net Profit Before Tax'], ['pat', 'Profit After Tax'],
+        ['depreciation', 'Depreciation'], ['interest', 'Interest'],
+        ['inventory', 'Stock'], ['receivables', 'Sundry Debtors'], ['creditors', 'Sundry Creditors'],
+      ]} />
+      {!years.length && (
+        <section className="pr-full">
+          <h4>2. Key Financial Profile</h4>
+          <div className="no-print faint" style={{ fontSize: 11.5, marginTop: 4 }}>
+            No yearly financials captured yet — add them under <b>Financials by Year</b> on the 📄 One Pager data-entry screen (case tab or sidebar tool).
+          </div>
+        </section>
+      )}
+
+      <section className="pr-full">
+        <h4>3. GST Turnover (GSTR-3B, month-wise)</h4>
+        {gstFys.length > 0 ? (
+          <table className="pr-table">
+            <thead><tr><th>Month</th>{gstFys.map((fy) => <th key={fy} className="right">FY {fy}</th>)}</tr></thead>
+            <tbody>
+              {FISCAL_MONTHS.map((m, i) => (
+                <tr key={m}>
+                  <td>{m}</td>
+                  {gstFys.map((fy) => {
+                    const v = gstAmt(fy, i + 1);
+                    return <td key={fy} className="right">{v == null ? 'Nil' : n(v)}</td>;
+                  })}
+                </tr>
+              ))}
+              <tr style={{ fontWeight: 600 }}><td>Total</td>{gstFys.map((fy) => <td key={fy} className="right">{n(gstTotal(fy))}</td>)}</tr>
+            </tbody>
+          </table>
+        ) : (
+          <>
+            <div className="muted" style={{ fontSize: 12 }}>No month-wise GST turnover captured.</div>
+            <EmptyHint what="GST turnover" />
+          </>
+        )}
+      </section>
+
+      <section className="pr-full">
+        <h4>4. Collateral</h4>
+        <table className="pr-table">
+          <thead><tr><th style={{ width: 24 }}>#</th><th>Property Details</th><th style={{ width: 120 }}>Status</th><th className="right" style={{ width: 150 }}>Market Value</th></tr></thead>
+          <tbody>
+            {collaterals.map((x, i) => (
+              <tr key={x.id}><td>{i + 1}</td><td>{x.property_details || '—'}</td><td>{x.status || '—'}</td><td className="right">{rangeVal(x.value_low, x.value_high)}</td></tr>
+            ))}
+            {collaterals.length > 0 && (
+              <tr style={{ fontWeight: 600 }}><td /><td>Total</td><td /><td className="right">{colHigh > colLow ? `${n(colLow)} – ${n(colHigh)}` : n(colLow)}</td></tr>
+            )}
+            {!collaterals.length && <tr><td colSpan={4} className="muted">— none recorded —</td></tr>}
+          </tbody>
+        </table>
+        {!collaterals.length && <EmptyHint what="collateral" />}
+      </section>
+
+      <div className="pr-grid">
+        <PartyTable kind="buyer" title="5. Top 5 Buyers" />
+        <PartyTable kind="supplier" title="6. Top 5 Suppliers" />
+      </div>
+
+      <section className="pr-full">
+        <h4>7. Existing Loan Obligations</h4>
+        <table className="pr-table">
+          <thead>
+            <tr>
+              <th style={{ width: 24 }}>#</th><th>Bank / Lender</th><th style={{ width: 110 }}>Type of Loan</th>
+              <th className="right" style={{ width: 95 }}>Loan Amount</th><th className="right" style={{ width: 95 }}>Outstanding Amt</th><th className="right" style={{ width: 85 }}>EMI</th>
+              <th style={{ width: 90 }}>Start Date</th><th className="right" style={{ width: 110 }}>Collateral Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loans.map((l, i) => (
+              <tr key={l.id}>
+                <td>{i + 1}</td><td>{l.bank || '—'}</td><td>{l.loan_type || '—'}</td>
+                <td className="right">{n(l.amount)}</td><td className="right">{n(l.outstanding_amount)}</td><td className="right">{n(l.emi)}</td>
+                <td>{l.start_date ? fmtDate(l.start_date) : '—'}</td><td className="right">{n(l.collateral_value)}</td>
+              </tr>
+            ))}
+            {loans.length > 0 && (
+              <tr style={{ fontWeight: 600 }}>
+                <td /><td>Total</td><td />
+                <td className="right">{n(lTotal('amount'))}</td><td className="right">{n(lTotal('outstanding_amount'))}</td><td className="right">{n(lTotal('emi'))}</td>
+                <td /><td className="right">{n(lTotal('collateral_value'))}</td>
+              </tr>
+            )}
+            {!loans.length && <tr><td colSpan={8} className="muted">— none recorded —</td></tr>}
+          </tbody>
+        </table>
+        {!loans.length && <EmptyHint what="loan obligations" />}
+      </section>
+
+      <section className="pr-full">
+        <h4>8. Credit Bureau Summary (CIBIL / CRIF / Experian / Equifax)</h4>
+        {unassignedBureaus.length > 0 && (
+          <>
+            {(c.promoters as any[]).length > 0 && (
+              <div className="muted" style={{ fontSize: 11.5, fontWeight: 600, margin: '4px 0 2px' }}>Not linked to a person</div>
+            )}
+            <BureauDates rows={unassignedBureaus} />
+            <BureauTable rows={unassignedBureaus} />
+          </>
+        )}
+        {(c.promoters as any[]).map((p: any) => {
+          const mine = bureaus.filter((r) => r.promoter_id === p.id);
+          return (
+            <div key={p.id}>
+              <div style={{ fontSize: 12, fontWeight: 700, margin: '6px 0 2px' }}>{p.name}</div>
+              <BureauDates rows={mine} />
+              <BureauTable rows={mine} />
+            </div>
+          );
+        })}
+        {!(c.promoters as any[]).length && !unassignedBureaus.length && <BureauTable rows={[]} />}
+        {!bureaus.length && <EmptyHint what="bureau data" />}
+      </section>
     </>
   );
 }

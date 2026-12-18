@@ -1,10 +1,11 @@
-import './config.js'; // must be first — loads .env before auth.js reads AUTH_SECRET
+import './config.js'; // must be first â€” loads .env before auth.js reads AUTH_SECRET
 import express from 'express';
 import cors from 'cors';
 import { db, DB_PATH } from './db.js';
 import { STAGES, KANBAN_COLUMNS, PHASES, stageBySeq, MAX_SEQ, STAGE_SUBTASKS } from './stages.js';
 import { computeLight, LIGHTS, daysInStage, caseAge, pendencyLight, PENDENCY_LIGHTS } from './status.js';
 import { verifyPassword, hashPassword, issueToken, requireAuth } from './auth.js';
+
 import { checkLogin, recordFailure, recordSuccess, rateLimitSummary } from './ratelimit.js';
 import { can, globalPerms, caseCaps, requirePerm, ROLES, parseRoles, serializeRoles, validRoles, isPartner, requirePartner, PARTNER_ROLE } from './permissions.js';
 import { startAutomation, runAutomation, runDailyDigest, runWeeklyDigest } from './automation.js';
@@ -13,6 +14,8 @@ import { buildCma } from './cma.js';
 import { extractFromFile, extractFields, readText } from './extract.js';
 import { readZip } from './unzip.js';
 import { classify, mapToChecklist, TYPES, UNCLASSIFIED, UNCLASSIFIED_LABEL } from './classify.js';
+import { parseOnePagerDocx } from './onepagerimport.js';
+import { buildOnePagerDocx, inrText } from './onepagerdocx.js';
 import { ocrBuffer, ocrAvailable } from './ocr.js';
 import { textToItems, csvToItems, xlsxRows, docxText } from './pendencylist.js';
 import { buildZip } from './zip.js';
@@ -30,6 +33,7 @@ mkdirSync(UPLOAD_DIR, { recursive: true });
 
 // Uploaded files are stored on disk with a generated name (never the user's raw
 // filename) and are only served back through an authenticated endpoint.
+
 const ALLOWED_MIME = new Set([
   'application/pdf', 'image/jpeg', 'image/png', 'image/webp',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel',
@@ -492,8 +496,9 @@ app.post('/api/cases', (req, res) => {
     b.promoter_cibil || null, b.commercial_cibil || null, b.turnover || null, nowISO());
   const clientId = Number(clientInfo.lastInsertRowid);
 
-  const count = db.prepare('SELECT COUNT(*) c FROM cases').get().c;
-  const code = `WC-2026-${String(count + 1).padStart(4, '0')}`;
+  // next number = highest existing suffix + 1 (COUNT would collide after deletions — code is UNIQUE)
+  const maxN = db.prepare('SELECT COALESCE(MAX(CAST(substr(code, -4) AS INTEGER)), 0) n FROM cases').get().n;
+  const code = `WC-2026-${String(maxN + 1).padStart(4, '0')}`;
   const stage = stageBySeq[1];
   const enteredAt = new Date();
   const info = db.prepare(`INSERT INTO cases (code,client_id,product,amount_sought,purpose,urgency,source,rm_id,ca_id,credit_mgr_id,bank,current_stage_seq,stage_entered_at,sla_due,next_action,created_at)
@@ -658,6 +663,7 @@ app.post('/api/documents/:id/files', (req, res) => {
       return res.status(400).json({ error: msg });
     }
     if (!req.files || !req.files.length) return res.status(400).json({ error: 'No files uploaded' });
+
     const id = Number(req.params.id);
     const d = db.prepare('SELECT * FROM documents WHERE id=?').get(id);
     if (!d) { cleanup(); return res.status(404).json({ error: 'Document not found' }); }
@@ -693,7 +699,7 @@ app.delete('/api/document-files/:fileId', (req, res) => {
   res.json({ ok: true, deleted: f.id });
 });
 
-// ---------- auto-sort document intake (classify → review → file) ----------
+// ---------- auto-sort document intake (classify â†’ review â†’ file) ----------
 // Upload any files (or a ZIP); the system reads each, guesses its document type, and stages
 // it. The user confirms/corrects in a modal, then files them into checklist rows. Scanned
 // images/PDFs are OCR'd in the background. Nothing is filed without the user confirming.
@@ -704,6 +710,7 @@ const classifyUpload = multer({
   limits: { files: MAX_CLASSIFY_FILES },   // count cap only; no per-file size limit
   fileFilter: (_req, file, cb) => {
     const ok = ALLOWED_MIME.has(file.mimetype) || /zip|text\/plain|octet-stream/i.test(file.mimetype) || CLASSIFY_EXT.test(file.originalname);
+
     cb(ok ? null : new Error('Unsupported file type.'), ok);
   },
 });
@@ -755,7 +762,7 @@ async function runOcrForBatch(batchId, caseId) {
   }
 }
 
-// upload any files / a ZIP → classify each → stage for review (nothing filed yet)
+// upload any files / a ZIP â†’ classify each â†’ stage for review (nothing filed yet)
 app.post('/api/cases/:id/documents/classify', (req, res) => {
   classifyUpload.array('files', MAX_CLASSIFY_FILES)(req, res, async (err) => {
     if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Each file must be 15 MB or less.' : err.message });
@@ -770,7 +777,7 @@ app.post('/api/cases/:id/documents/classify', (req, res) => {
       const isZip = /zip/i.test(f.mimetype) || /\.zip$/i.test(f.originalname);
       if (isZip) {
         try { for (const z of readZip(f.buffer).files) entries.push({ buffer: z.data, name: z.name, mime: '', source: `zip:${basename(f.originalname)}` }); }
-        catch { /* unreadable zip — skip; loose files still process */ }
+        catch { /* unreadable zip â€” skip; loose files still process */ }
       } else {
         entries.push({ buffer: f.buffer, name: f.originalname, mime: f.mimetype, source: 'upload' });
       }
@@ -806,6 +813,7 @@ app.post('/api/cases/:id/documents/classify', (req, res) => {
     if (anyOcr && ocrAvailable()) runOcrForBatch(batchId, caseId).catch((e) => console.error('ocr batch error', e.message));
   });
 });
+
 
 // poll a batch while background OCR fills in suggestions
 app.get('/api/cases/:id/documents/staging/:batchId', (req, res) => {
@@ -1141,6 +1149,7 @@ app.post('/api/pendencies/:id/files', (req, res) => {
       return res.status(400).json({ error: msg });
     }
     if (!req.files || !req.files.length) return res.status(400).json({ error: 'No files uploaded' });
+
     const id = Number(req.params.id);
     const pe = db.prepare('SELECT * FROM pendencies WHERE id=?').get(id);
     if (!pe) { cleanup(); return res.status(404).json({ error: 'Pendency not found' }); }
@@ -1544,13 +1553,27 @@ app.get('/api/clients/:id', (req, res) => {
 // update a client profile / financials / banking
 const CLIENT_FIELDS = [
   'name', 'constitution', 'industry', 'vintage_years', 'pan', 'gstin', 'udyam', 'address',
-  'contact_person', 'email', 'mobile',
+  'incorp_date', 'contact_person', 'email', 'mobile',
   'turnover', 'ebitda', 'ebitda_margin', 'net_worth', 'current_ratio', 'tol_tnw', 'dscr',
   'wc_gap', 'mpbf', 'drawing_power',
   'gst_status', 'itr_status', 'credit_rating', 'commercial_cibil', 'promoter_cibil',
   'banking_vintage', 'existing_cc_od', 'cc_od_utilization', 'current_banker', 'existing_exposure',
   'security_available', 'collateral_details',
+  'business_nature', 'operating_account', 'loan_requirement', // One Pager profile additions
 ];
+
+// create a client WITHOUT a case — used by the standalone One Pager tool (prospects
+// that haven't become a case yet). Mirrors the client-create inside POST /api/cases.
+app.post('/api/clients', (req, res) => {
+  if (!can.create(req.user.roles)) return res.status(403).json({ error: 'You do not have permission to create clients.' });
+  const b = req.body || {};
+  if (!b.name?.trim()) return res.status(400).json({ error: 'Client name is required' });
+  const info = db.prepare(`INSERT INTO clients (name,constitution,industry,vintage_years,contact_person,mobile,email,gst_status,itr_status,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
+    b.name.trim(), b.constitution || 'Pvt Ltd', b.industry || 'General', b.vintage_years || null,
+    b.contact_person || null, b.mobile || null, b.email || null, b.gst_status || 'Regular', b.itr_status || 'Filed', nowISO());
+  res.status(201).json(db.prepare('SELECT * FROM clients WHERE id=?').get(Number(info.lastInsertRowid)));
+});
 app.patch('/api/clients/:id', (req, res) => {
   if (!can.edit(req.user.roles)) return res.status(403).json({ error: 'You do not have permission to edit clients.' });
   const id = Number(req.params.id);
@@ -1613,7 +1636,354 @@ app.delete('/api/financials/:id', (req, res) => {
   res.json({ ok: true, deleted: id });
 });
 
+// ---------- One Pager datasets (client-scoped, staff-entered) ----------
+// Five small CRUD sets, all following the financials pattern: GET/POST under the client,
+// PATCH/DELETE on the row, each with a strict field allowlist.
+const ONE_PAGER_SETS = [
+  { route: 'gst-turnover', table: 'gst_turnover', fields: ['fy', 'fiscal_month', 'amount'], order: 'fy, fiscal_month' },
+  { route: 'collaterals', table: 'collaterals', fields: ['property_details', 'status', 'value_low', 'value_high'], order: 'id' },
+  { route: 'trade-parties', table: 'trade_parties', fields: ['kind', 'name', 'outstanding', 'as_on'], order: 'kind, outstanding DESC' },
+  { route: 'loan-obligations', table: 'loan_obligations', fields: ['bank', 'loan_type', 'amount', 'outstanding_amount', 'emi', 'start_date', 'collateral_value'], order: 'id' },
+  { route: 'bureau-reports', table: 'bureau_reports', fields: ['promoter_id', 'bureau', 'score', 'dpd_lt_90', 'dpd_gt_90', 'remarks', 'report_date'], order: 'id' },
+];
+const TEXT_FIELDS = new Set(['fy', 'kind', 'name', 'as_on', 'property_details', 'status', 'bank', 'loan_type',
+  'start_date', 'bureau', 'score', 'dpd_lt_90', 'dpd_gt_90', 'remarks', 'report_date']);
+// Real date columns store NULL, never '', so "no date" is one value everywhere. (The older
+// free-text date-ish fields — as_on, start_date — keep their legacy text behaviour.)
+const DATE_FIELDS = new Set(['report_date']);
+const opValue = (field, v) => {
+  if (DATE_FIELDS.has(field)) return v == null || String(v).trim() === '' ? null : v;
+  return TEXT_FIELDS.has(field) ? (v ?? null) : (v === '' || v === undefined ? null : v);
+};
+
+for (const set of ONE_PAGER_SETS) {
+  app.get(`/api/clients/:id/${set.route}`, (req, res) => {
+    res.json(db.prepare(`SELECT * FROM ${set.table} WHERE client_id=? ORDER BY ${set.order}`).all(Number(req.params.id)));
+  });
+
+  app.post(`/api/clients/:id/${set.route}`, (req, res) => {
+    if (!can.edit(req.user.roles)) return res.status(403).json({ error: 'You do not have permission to edit this data.' });
+    const clientId = Number(req.params.id);
+    if (!db.prepare('SELECT id FROM clients WHERE id=?').get(clientId)) return res.status(404).json({ error: 'Client not found' });
+    const b = req.body || {};
+    if (set.table === 'gst_turnover') {
+      if (!b.fy?.trim()) return res.status(400).json({ error: 'Financial year (e.g. 2024-25) is required' });
+      const m = Number(b.fiscal_month);
+      if (!(m >= 1 && m <= 12)) return res.status(400).json({ error: 'fiscal_month must be 1 (Apr) to 12 (Mar)' });
+      const dupe = db.prepare('SELECT id FROM gst_turnover WHERE client_id=? AND fy=? AND fiscal_month=?').get(clientId, b.fy.trim(), m);
+      if (dupe) { // month already captured for this FY: update in place so re-entry just works
+        db.prepare('UPDATE gst_turnover SET amount=? WHERE id=?').run(opValue('amount', b.amount), dupe.id);
+        return res.json(db.prepare('SELECT * FROM gst_turnover WHERE id=?').get(dupe.id));
+      }
+    }
+    if (set.table === 'trade_parties') {
+      if (!['buyer', 'supplier'].includes(b.kind)) return res.status(400).json({ error: 'kind must be buyer or supplier' });
+      if (!b.name?.trim()) return res.status(400).json({ error: 'Party name is required' });
+    }
+    if (set.table === 'bureau_reports' && !b.bureau?.trim()) return res.status(400).json({ error: 'Bureau name is required' });
+    const cols = set.fields.filter((f) => b[f] !== undefined);
+    const info = db.prepare(
+      `INSERT INTO ${set.table} (client_id, created_at${cols.length ? ', ' + cols.join(', ') : ''})
+       VALUES (?, ?${cols.map(() => ', ?').join('')})`
+    ).run(clientId, nowISO(), ...cols.map((f) => opValue(f, b[f])));
+    res.status(201).json(db.prepare(`SELECT * FROM ${set.table} WHERE id=?`).get(Number(info.lastInsertRowid)));
+  });
+
+  app.patch(`/api/${set.route}/:id`, (req, res) => {
+    if (!can.edit(req.user.roles)) return res.status(403).json({ error: 'You do not have permission to edit this data.' });
+    const id = Number(req.params.id);
+    if (!db.prepare(`SELECT id FROM ${set.table} WHERE id=?`).get(id)) return res.status(404).json({ error: 'Not found' });
+    const fields = Object.keys(req.body || {}).filter((k) => set.fields.includes(k));
+    if (fields.length) {
+      db.prepare(`UPDATE ${set.table} SET ${fields.map((f) => `${f}=?`).join(', ')} WHERE id=?`)
+        .run(...fields.map((f) => opValue(f, req.body[f])), id);
+    }
+    res.json(db.prepare(`SELECT * FROM ${set.table} WHERE id=?`).get(id));
+  });
+
+  app.delete(`/api/${set.route}/:id`, (req, res) => {
+    if (!can.edit(req.user.roles)) return res.status(403).json({ error: 'You do not have permission to edit this data.' });
+    const id = Number(req.params.id);
+    db.prepare(`DELETE FROM ${set.table} WHERE id=?`).run(id);
+    res.json({ ok: true, deleted: id });
+  });
+}
+
+// One Pagers in progress: every client with any One Pager data, with per-section counts +
+// when it was last touched — feeds the list on the One Pager Generator page.
+app.get('/api/one-pagers', (_req, res) => {
+  const rows = db.prepare(`
+    SELECT c.id, c.name, c.industry, c.constitution,
+           (c.business_nature IS NOT NULL AND c.business_nature != '') +
+           (c.operating_account IS NOT NULL AND c.operating_account != '') +
+           (c.loan_requirement IS NOT NULL AND c.loan_requirement != '') AS profile_bits,
+           (SELECT COUNT(*) FROM financials f WHERE f.client_id = c.id) AS fin_years,
+           (SELECT COUNT(DISTINCT fy) FROM gst_turnover g WHERE g.client_id = c.id) AS gst_fys,
+           (SELECT COUNT(*) FROM collaterals x WHERE x.client_id = c.id) AS collaterals,
+           (SELECT COUNT(*) FROM trade_parties t WHERE t.client_id = c.id AND t.kind = 'buyer') AS buyers,
+           (SELECT COUNT(*) FROM trade_parties t WHERE t.client_id = c.id AND t.kind = 'supplier') AS suppliers,
+           (SELECT COUNT(*) FROM loan_obligations l WHERE l.client_id = c.id) AS loans,
+           (SELECT COUNT(*) FROM bureau_reports b WHERE b.client_id = c.id) AS bureaus,
+           (SELECT MAX(created_at) FROM (
+              SELECT created_at FROM gst_turnover WHERE client_id = c.id
+              UNION ALL SELECT created_at FROM collaterals WHERE client_id = c.id
+              UNION ALL SELECT created_at FROM trade_parties WHERE client_id = c.id
+              UNION ALL SELECT created_at FROM loan_obligations WHERE client_id = c.id
+              UNION ALL SELECT created_at FROM bureau_reports WHERE client_id = c.id
+           )) AS last_entry_at
+    FROM clients c ORDER BY c.id DESC`).all();
+  res.json(rows.filter((r) =>
+    r.profile_bits || r.fin_years || r.gst_fys || r.collaterals || r.buyers || r.suppliers || r.loans || r.bureaus));
+});
+
+// ---------- One Pager import (.docx in the firm's template) ----------
+// Upload → parse into SUGGESTIONS (nothing written to the datasets) + keep the source file so
+// staff can re-open the original document later. Apply is a separate, explicit call carrying
+// the user-confirmed values — the same suggest-then-confirm rule as KYC autofill. Derived
+// figures (growth %, % of Top 5, totals) are never imported; the app recomputes them.
+const onePagerUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const isDocx = file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      || /\.docx$/i.test(file.originalname || '');
+    if (!isDocx) return cb(new Error('Upload the Word (.docx) One Pager — PDFs and scans are not supported.'));
+    cb(null, true);
+  },
+});
+
+app.post('/api/clients/:id/one-pager/import', (req, res) => {
+  onePagerUpload.single('file')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The file must be 15 MB or less.' : err.message });
+    if (!can.edit(req.user.roles)) return res.status(403).json({ error: 'You do not have permission to edit this data.' });
+    const clientId = Number(req.params.id);
+    if (!db.prepare('SELECT id FROM clients WHERE id=?').get(clientId)) return res.status(404).json({ error: 'Client not found' });
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    let parsed;
+    try { parsed = parseOnePagerDocx(req.file.buffer); }
+    catch (e) { return res.status(400).json({ error: e.message }); }
+    // keep the source document — UUID name on disk, served only via the authed endpoint below
+    const stored = `${randomUUID()}.docx`;
+    writeFileSync(join(UPLOAD_DIR, stored), req.file.buffer);
+    const info = db.prepare(`INSERT INTO one_pager_files (client_id, file_name, file_path, size, uploaded_by, uploaded_at)
+      VALUES (?,?,?,?,?,?)`).run(clientId, req.file.originalname, stored, req.file.size, req.user.uid, nowISO());
+    res.json({
+      file: db.prepare('SELECT * FROM one_pager_files WHERE id=?').get(Number(info.lastInsertRowid)),
+      parsed,
+    });
+  });
+});
+
+// The user-confirmed values from the review screen, written in one transaction.
+// profile/promoter merge into what exists; financials replace only the FYs present in the
+// import; gst upserts month-by-month; the list sections REPLACE the client's section outright
+// (the UI warns before applying over existing rows).
+const OP_PROFILE_FIELDS = ['name', 'constitution', 'address', 'incorp_date', 'business_nature',
+  'current_banker', 'operating_account', 'loan_requirement'];
+const OP_FIN_FIELDS = ['kind', 'net_sales', 'pbt', 'pat', 'depreciation', 'interest',
+  'inventory', 'receivables', 'creditors'];
+const OP_LISTS = [
+  { key: 'collaterals', table: 'collaterals', fields: ['property_details', 'status', 'value_low', 'value_high'], requires: 'property_details' },
+  { key: 'buyers', table: 'trade_parties', fields: ['name', 'outstanding', 'as_on'], requires: 'name', kind: 'buyer' },
+  { key: 'suppliers', table: 'trade_parties', fields: ['name', 'outstanding', 'as_on'], requires: 'name', kind: 'supplier' },
+  { key: 'loans', table: 'loan_obligations', fields: ['bank', 'loan_type', 'amount', 'outstanding_amount', 'emi', 'start_date', 'collateral_value'], requires: 'bank' },
+];
+// bureaus are applied separately (below) — each imported row may name a person, which is
+// matched to a promoter (created if new) and stored as bureau_reports.promoter_id.
+const OP_BUREAU_FIELDS = ['bureau', 'score', 'dpd_lt_90', 'dpd_gt_90', 'remarks', 'report_date'];
+
+app.post('/api/clients/:id/one-pager/apply', (req, res) => {
+  if (!can.edit(req.user.roles)) return res.status(403).json({ error: 'You do not have permission to edit this data.' });
+  const clientId = Number(req.params.id);
+  if (!db.prepare('SELECT id FROM clients WHERE id=?').get(clientId)) return res.status(404).json({ error: 'Client not found' });
+  const b = req.body || {};
+  const applied = {};
+  const isFy = (s) => /^\d{4}-\d{2}$/.test(s);
+  try {
+    db.exec('BEGIN');
+
+    if (b.profile && typeof b.profile === 'object') {
+      // only non-empty values, allowlisted — a blank in the review screen never wipes a field
+      const fields = OP_PROFILE_FIELDS.filter((k) => b.profile[k] != null && String(b.profile[k]).trim() !== '');
+      if (fields.length) {
+        db.prepare(`UPDATE clients SET ${fields.map((f) => `${f}=?`).join(', ')} WHERE id=?`)
+          .run(...fields.map((f) => String(b.profile[f]).trim()), clientId);
+        applied.profile = fields.length;
+      }
+    }
+
+    if (b.promoter && typeof b.promoter === 'object' && String(b.promoter.name || '').trim()) {
+      const name = String(b.promoter.name).trim();
+      const pct = b.promoter.shareholding_pct ?? null;
+      const age = b.promoter.age ?? null;
+      const existing = db.prepare('SELECT id FROM promoters WHERE client_id=? AND lower(name)=lower(?)').get(clientId, name);
+      if (existing) db.prepare('UPDATE promoters SET shareholding_pct=COALESCE(?, shareholding_pct), age=COALESCE(?, age) WHERE id=?').run(pct, age, existing.id);
+      else db.prepare('INSERT INTO promoters (client_id, name, shareholding_pct, age) VALUES (?,?,?,?)').run(clientId, name, pct, age);
+      applied.promoter = 1;
+    }
+
+    if (Array.isArray(b.financials)) {
+      let n = 0;
+      for (const row of b.financials) {
+        const fy = String(row?.fy || '').trim();
+        if (!isFy(fy)) continue;
+        const cols = OP_FIN_FIELDS.filter((f) => row[f] !== undefined && row[f] !== null && row[f] !== '');
+        if (!cols.length) continue;
+        db.prepare('DELETE FROM financials WHERE client_id=? AND fy=?').run(clientId, fy);
+        db.prepare(`INSERT INTO financials (client_id, fy, created_at, ${cols.join(', ')})
+                    VALUES (?,?,?${cols.map(() => ',?').join('')})`)
+          .run(clientId, fy, nowISO(), ...cols.map((f) => (f === 'kind' ? String(row[f]) : Number(row[f]))));
+        n++;
+      }
+      if (n) applied.financials = n;
+    }
+
+    if (Array.isArray(b.gst)) {
+      let n = 0;
+      const up = db.prepare(`INSERT INTO gst_turnover (client_id, fy, fiscal_month, amount, created_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(client_id, fy, fiscal_month) DO UPDATE SET amount=excluded.amount`);
+      for (const r of b.gst) {
+        const fy = String(r?.fy || '').trim();
+        const m = Number(r?.fiscal_month);
+        const amount = r?.amount === '' || r?.amount == null ? null : Number(r.amount);
+        if (!isFy(fy) || !(m >= 1 && m <= 12) || amount == null || !Number.isFinite(amount)) continue;
+        up.run(clientId, fy, m, amount, nowISO());
+        n++;
+      }
+      if (n) applied.gst = n;
+    }
+
+    for (const { key, table, fields, requires, kind } of OP_LISTS) {
+      if (!Array.isArray(b[key])) continue;
+      const valid = b[key].filter((r) => r && typeof r === 'object' && String(r[requires] || '').trim());
+      if (!valid.length) continue; // never wipe a section without replacement rows
+      if (kind) db.prepare(`DELETE FROM ${table} WHERE client_id=? AND kind=?`).run(clientId, kind);
+      else db.prepare(`DELETE FROM ${table} WHERE client_id=?`).run(clientId);
+      for (const row of valid) {
+        const cols = fields.filter((f) => row[f] !== undefined);
+        db.prepare(`INSERT INTO ${table} (client_id, created_at${kind ? ', kind' : ''}${cols.length ? ', ' + cols.join(', ') : ''})
+                    VALUES (?,?${kind ? ',?' : ''}${cols.map(() => ',?').join('')})`)
+          .run(clientId, nowISO(), ...(kind ? [kind] : []), ...cols.map((f) => opValue(f, row[f])));
+      }
+      applied[key] = valid.length;
+    }
+
+    // Bureaus: rows may name a person ("Deepak Mitra" heading above each table in the
+    // firm's template) — matched to a promoter by name, created if new, linked via promoter_id.
+    if (Array.isArray(b.bureaus)) {
+      const valid = b.bureaus.filter((r) => r && typeof r === 'object' && String(r.bureau || '').trim());
+      if (valid.length) {
+        db.prepare('DELETE FROM bureau_reports WHERE client_id=?').run(clientId);
+        for (const row of valid) {
+          let promoterId = null;
+          const person = String(row.person || '').trim();
+          if (person) {
+            const ex = db.prepare('SELECT id FROM promoters WHERE client_id=? AND lower(name)=lower(?)').get(clientId, person);
+            promoterId = ex ? ex.id
+              : Number(db.prepare('INSERT INTO promoters (client_id, name) VALUES (?,?)').run(clientId, person).lastInsertRowid);
+          }
+          const cols = OP_BUREAU_FIELDS.filter((f) => row[f] !== undefined);
+          db.prepare(`INSERT INTO bureau_reports (client_id, promoter_id, created_at${cols.length ? ', ' + cols.join(', ') : ''})
+                      VALUES (?,?,?${cols.map(() => ',?').join('')})`)
+            .run(clientId, promoterId, nowISO(), ...cols.map((f) => opValue(f, row[f])));
+        }
+        applied.bureaus = valid.length;
+      }
+    }
+
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    return res.status(500).json({ error: `Import failed — nothing was saved. ${e.message}` });
+  }
+  res.json({ ok: true, applied, client: db.prepare('SELECT * FROM clients WHERE id=?').get(clientId) });
+});
+
+// Source documents kept by the importer: list / download / remove.
+app.get('/api/clients/:id/one-pager/files', (req, res) => {
+  res.json(db.prepare(`SELECT f.id, f.file_name, f.size, f.uploaded_at, u.name AS uploaded_by_name
+    FROM one_pager_files f LEFT JOIN users u ON u.id = f.uploaded_by
+    WHERE f.client_id=? ORDER BY f.id DESC`).all(Number(req.params.id)));
+});
+
+app.get('/api/one-pager-files/:id', (req, res) => {
+  const f = db.prepare('SELECT * FROM one_pager_files WHERE id=?').get(Number(req.params.id));
+  if (!f) return res.status(404).json({ error: 'File not found' });
+  const abs = join(UPLOAD_DIR, f.file_path);
+  if (!existsSync(abs)) return res.status(404).json({ error: 'File missing on disk' });
+  res.download(abs, f.file_name || 'one-pager.docx');
+});
+
+app.delete('/api/one-pager-files/:id', (req, res) => {
+  if (!can.edit(req.user.roles)) return res.status(403).json({ error: 'You do not have permission to edit this data.' });
+  const f = db.prepare('SELECT * FROM one_pager_files WHERE id=?').get(Number(req.params.id));
+  if (!f) return res.status(404).json({ error: 'File not found' });
+  try { unlinkSync(join(UPLOAD_DIR, f.file_path)); } catch { /* already gone */ }
+  db.prepare('DELETE FROM one_pager_files WHERE id=?').run(f.id);
+  res.json({ ok: true, deleted: f.id });
+});
+
 // ---------- generated documents ----------
+// The five staff-entered One Pager datasets (growth %, top-5 % and totals are derived client-side).
+function onePagerData(clientId, finRows) {
+  return {
+    gst_turnover: db.prepare('SELECT * FROM gst_turnover WHERE client_id=? ORDER BY fy, fiscal_month').all(clientId),
+    collaterals: db.prepare('SELECT * FROM collaterals WHERE client_id=? ORDER BY id').all(clientId),
+    trade_parties: db.prepare('SELECT * FROM trade_parties WHERE client_id=? ORDER BY kind, outstanding DESC').all(clientId),
+    loan_obligations: db.prepare('SELECT * FROM loan_obligations WHERE client_id=? ORDER BY id').all(clientId),
+    bureau_reports: db.prepare('SELECT * FROM bureau_reports WHERE client_id=? ORDER BY id').all(clientId),
+    financial_rows: finRows,
+  };
+}
+
+// Standalone One Pager (no case): same payload shape as the case document, with a
+// case-shaped shell so the renderer is shared. Loan requirement comes from the client field.
+app.get('/api/clients/:id/document/one-pager', (req, res) => {
+  const cl = db.prepare('SELECT * FROM clients WHERE id=?').get(Number(req.params.id));
+  if (!cl) return res.status(404).json({ error: 'Client not found' });
+  const promoters = db.prepare('SELECT * FROM promoters WHERE client_id=?').all(cl.id);
+  const finRows = db.prepare('SELECT * FROM financials WHERE client_id=? ORDER BY fy').all(cl.id);
+  res.json({
+    type: 'one-pager',
+    standalone: true,
+    generated_at: nowISO(),
+    generated_by: req.user.name,
+    case: { id: null, code: null, client_id: cl.id, client: cl, promoters, amount_sought: null, product: null, bank: null, purpose: null },
+    cma: buildCma(finRows),
+    has_financials: finRows.length > 0,
+    ...onePagerData(cl.id, finRows),
+  });
+});
+
+// Word (.docx) export of the One Pager — so a manually-filled One Pager yields a real,
+// editable Word file (imported ones already keep their source under Source documents).
+// ?case=ID composes the loan-requirement line from that case, like the case document does.
+app.get('/api/clients/:id/one-pager.docx', (req, res) => {
+  const cl = db.prepare('SELECT * FROM clients WHERE id=?').get(Number(req.params.id));
+  if (!cl) return res.status(404).json({ error: 'Client not found' });
+  const promoters = db.prepare('SELECT * FROM promoters WHERE client_id=?').all(cl.id);
+  const finRows = db.prepare('SELECT * FROM financials WHERE client_id=? ORDER BY fy').all(cl.id);
+  const d = onePagerData(cl.id, finRows);
+  let loanReq = cl.loan_requirement || null;
+  const caseId = Number(req.query.case) || 0;
+  if (caseId) {
+    const c = db.prepare('SELECT * FROM cases WHERE id=? AND client_id=?').get(caseId, cl.id);
+    if (c && (c.amount_sought != null || c.product)) {
+      loanReq = [inrText(c.amount_sought), c.product, c.bank ? `proposed with ${c.bank}` : '', c.purpose ? `for ${String(c.purpose).toLowerCase()}` : '']
+        .filter(Boolean).join(' · ');
+    }
+  }
+  const buf = buildOnePagerDocx({
+    client: cl, promoters, years: buildCma(finRows).years, loanReq,
+    gst: d.gst_turnover, collaterals: d.collaterals, parties: d.trade_parties,
+    loans: d.loan_obligations, bureaus: d.bureau_reports,
+  });
+  const safe = String(cl.name).replace(/[^\x20-\x7E]+/g, ' ').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'client';
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  res.setHeader('Content-Disposition', `attachment; filename="One Pager - ${safe}.docx"`);
+  res.send(buf);
+});
+
 // Returns the structured data a document needs; the client renders + prints it.
 app.get('/api/cases/:id/document/:type', (req, res) => {
   const c = fullCase(Number(req.params.id));
@@ -1621,11 +1991,13 @@ app.get('/api/cases/:id/document/:type', (req, res) => {
   const finRows = db.prepare('SELECT * FROM financials WHERE client_id=? ORDER BY fy').all(c.client_id);
   const cma = buildCma(finRows);
   const type = req.params.type;
-  if (!['credit-note', 'cma', 'project-report', 'document-register', 'pendency-register'].includes(type)) {
+  if (!['credit-note', 'cma', 'project-report', 'document-register', 'pendency-register', 'one-pager'].includes(type)) {
     return res.status(404).json({ error: 'Unknown document type' });
   }
   const pendencies = db.prepare(`SELECT pe.*, p.name AS partner_name FROM pendencies pe
                                  JOIN partners p ON p.id=pe.partner_id WHERE pe.case_id=? ORDER BY pe.id`).all(c.id).map(fullPendency);
+  // One Pager: the five staff-entered datasets (growth %, top-5 % and totals are derived client-side)
+  const onePager = type !== 'one-pager' ? {} : onePagerData(c.client_id, finRows);
   res.json({
     type,
     generated_at: nowISO(),
@@ -1634,6 +2006,7 @@ app.get('/api/cases/:id/document/:type', (req, res) => {
     cma,
     pendencies,
     has_financials: finRows.length > 0,
+    ...onePager,
   });
 });
 
@@ -1700,6 +2073,7 @@ const PROMOTER_FIELDS = ['name', 'pan', 'din', 'shareholding_pct', 'net_worth', 
 
 app.get('/api/clients/:id/promoters', (req, res) => {
   res.json(db.prepare('SELECT * FROM promoters WHERE client_id=? ORDER BY id').all(Number(req.params.id)));
+
 });
 
 app.post('/api/clients/:id/promoters', (req, res) => {
@@ -1708,10 +2082,10 @@ app.post('/api/clients/:id/promoters', (req, res) => {
   if (!db.prepare('SELECT id FROM clients WHERE id=?').get(clientId)) return res.status(404).json({ error: 'Client not found' });
   const b = req.body || {};
   if (!b.name?.trim()) return res.status(400).json({ error: 'Promoter name is required' });
-  const info = db.prepare(`INSERT INTO promoters (client_id,name,pan,din,shareholding_pct,net_worth,cibil,guarantor)
-                           VALUES (?,?,?,?,?,?,?,?)`)
+  const info = db.prepare(`INSERT INTO promoters (client_id,name,pan,din,shareholding_pct,net_worth,cibil,guarantor,age)
+                           VALUES (?,?,?,?,?,?,?,?,?)`)
     .run(clientId, b.name.trim(), b.pan || null, b.din || null,
-         b.shareholding_pct ?? null, b.net_worth ?? null, b.cibil ?? null, b.guarantor ? 1 : 0);
+         b.shareholding_pct ?? null, b.net_worth ?? null, b.cibil ?? null, b.guarantor ? 1 : 0, b.age ?? null);
   res.status(201).json(db.prepare('SELECT * FROM promoters WHERE id=?').get(Number(info.lastInsertRowid)));
 });
 
@@ -1732,6 +2106,8 @@ app.delete('/api/promoters/:id', (req, res) => {
   if (!can.edit(req.user.roles)) return res.status(403).json({ error: 'You do not have permission to edit promoters.' });
   const id = Number(req.params.id);
   if (!db.prepare('SELECT id FROM promoters WHERE id=?').get(id)) return res.status(404).json({ error: 'Promoter not found' });
+  // their bureau reports stay, just no longer linked to a person
+  db.prepare('UPDATE bureau_reports SET promoter_id=NULL WHERE promoter_id=?').run(id);
   db.prepare('DELETE FROM promoters WHERE id=?').run(id);
   res.json({ ok: true, deleted: id });
 });
@@ -1761,6 +2137,15 @@ app.delete('/api/clients/:id', (req, res) => {
     db.prepare('DELETE FROM promoters WHERE client_id=?').run(id);
     // financials.client_id is a NOT NULL FK — clear before deleting the client.
     db.prepare('DELETE FROM financials WHERE client_id=?').run(id);
+    // the five client-scoped One Pager tables are FKs too
+    for (const t of ['gst_turnover', 'collaterals', 'trade_parties', 'loan_obligations', 'bureau_reports']) {
+      db.prepare(`DELETE FROM ${t} WHERE client_id=?`).run(id);
+    }
+    // imported One Pager source .docx files: remove from disk, then the rows
+    for (const f of db.prepare('SELECT file_path FROM one_pager_files WHERE client_id=?').all(id)) {
+      try { unlinkSync(join(UPLOAD_DIR, f.file_path)); } catch { /* already gone */ }
+    }
+    db.prepare('DELETE FROM one_pager_files WHERE client_id=?').run(id);
     db.prepare('DELETE FROM clients WHERE id=?').run(id);
     db.exec('COMMIT');
   } catch (e) {

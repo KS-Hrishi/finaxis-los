@@ -29,7 +29,7 @@ export interface CaseRow {
   created_at: string; closed_at: string | null;
 }
 
-export interface Promoter { id: number; name: string; pan: string; din: string | null; shareholding_pct: number; net_worth: number; cibil: number; guarantor: number; }
+export interface Promoter { id: number; name: string; pan: string; din: string | null; shareholding_pct: number; net_worth: number; cibil: number; guarantor: number; age: number | null; }
 export interface Client {
   id: number; name: string; constitution: string; industry: string; vintage_years: number;
   pan: string; gstin: string; udyam: string; address: string; contact_person: string; email: string; mobile: string;

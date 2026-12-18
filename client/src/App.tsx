@@ -21,6 +21,7 @@ import Workflow from './pages/Workflow';
 import Users from './pages/Users';
 import PartnerPortal from './pages/PartnerPortal';
 import PartnerInbox from './pages/PartnerInbox';
+import OnePagerTool from './pages/OnePagerTool';
 
 // Inline Bootstrap Icons (MIT) — kept as inline SVG (not the npm package or a CDN link)
 // so the sidebar icons stay dependency-free and work offline on-prem. currentColor lets
@@ -50,6 +51,10 @@ const ICONS: Record<string, JSX.Element> = {
   </>),
   users: (<path d="M15 14s1 0 1-1-1-4-5-4-5 3-5 4 1 1 1 1zm-7.978-1L7 12.996c.001-.264.167-1.03.76-1.72C8.312 10.629 9.282 10 11 10c1.717 0 2.687.63 3.24 1.276.593.69.758 1.457.76 1.72l-.008.002-.014.002zM11 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4m3-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0M6.936 9.28a6 6 0 0 0-1.23-.247A7 7 0 0 0 5 9c-4 0-5 3-5 4q0 1 1 1h4.216A2.24 2.24 0 0 1 5 13c0-1.01.377-2.042 1.09-2.904.243-.294.526-.569.846-.816M4.92 10A5.5 5.5 0 0 0 4 13H1c0-.26.164-1.03.76-1.724.545-.636 1.492-1.256 3.16-1.275ZM1.5 5.5a3 3 0 1 1 6 0 3 3 0 0 1-6 0m3-2a2 2 0 1 0 0 4 2 2 0 0 0 0-4" />),
   inbox: (<path d="M4.98 1a.5.5 0 0 0-.39.188L1.54 5H6a.5.5 0 0 1 .5.5 1.5 1.5 0 0 0 3 0A.5.5 0 0 1 10 5h4.46l-3.05-3.812A.5.5 0 0 0 11.02 1zm9.954 5H10.45a2.5 2.5 0 0 1-4.9 0H1.066l.32 2.562A.5.5 0 0 0 1.884 9h12.234a.5.5 0 0 0 .496-.438zM3.809.563A1.5 1.5 0 0 1 4.981 0h6.038a1.5 1.5 0 0 1 1.172.563l3.7 4.625a.5.5 0 0 1 .105.374l-.39 3.124A1.5 1.5 0 0 1 14.117 10H1.883A1.5 1.5 0 0 1 .394 8.686l-.39-3.124a.5.5 0 0 1 .106-.374zM.125 11.17A.5.5 0 0 1 .5 11H6a.5.5 0 0 1 .5.5 1.5 1.5 0 0 0 3 0 .5.5 0 0 1 .5-.5h5.5a.5.5 0 0 1 .496.562l-.39 3.124A1.5 1.5 0 0 1 14.117 16H1.883a1.5 1.5 0 0 1-1.489-1.314l-.39-3.124a.5.5 0 0 1 .121-.393zm.941.83.32 2.562a.5.5 0 0 0 .497.438h12.234a.5.5 0 0 0 .496-.438l.32-2.562H10.45a2.5 2.5 0 0 1-4.9 0z" />),
+  onepager: (<>
+    <path d="M5.5 7a.5.5 0 0 0 0 1h5a.5.5 0 0 0 0-1zM5 9.5a.5.5 0 0 1 .5-.5h5a.5.5 0 0 1 0 1h-5a.5.5 0 0 1-.5-.5m0 2a.5.5 0 0 1 .5-.5h2a.5.5 0 0 1 0 1h-2a.5.5 0 0 1-.5-.5" />
+    <path d="M9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.5zm0 1v2A1.5 1.5 0 0 0 11 4.5h2V14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1z" />
+  </>),
 };
 
 function Icon({ name }: { name: string }) {
@@ -71,6 +76,7 @@ const NAV = [
   { to: '/partner-inbox', label: 'Partner Inbox', icon: 'inbox', badgeKey: 'pendencies' },
   { to: '/reports', label: 'Reports & MIS', icon: 'reports' },
   { to: '/workflow', label: 'Workflow & SLA', icon: 'workflow' },
+  { to: '/one-pager', label: 'One Pager', icon: 'onepager' },
   { section: 'Administration', perm: 'manageUsers' },
   { to: '/admin/users', label: 'User Management', icon: 'users', perm: 'manageUsers' },
 ];
@@ -78,6 +84,7 @@ const NAV = [
 const titles: Record<string, string> = {
   '/': 'CEO Dashboard', '/cases': 'Case Management', '/kanban': 'Kanban Board',
   '/clients': 'Client Profiles', '/queries': 'Query Management', '/partner-inbox': 'Partner Inbox', '/reports': 'Reports & MIS', '/workflow': 'Workflow & SLA Configuration',
+  '/one-pager': 'One Pager Generator',
   '/admin/users': 'User Management',
 };
 
@@ -180,6 +187,9 @@ function Shell() {
             <Route path="/kanban" element={<Kanban />} />
             <Route path="/clients" element={<Clients />} />
             <Route path="/clients/:id" element={<Clients />} />
+            {/* standalone One Pager: client-scoped document (no case) + the generator tool */}
+            <Route path="/clients/:id/document/one-pager" element={<CaseDocument standalone />} />
+            <Route path="/one-pager" element={<OnePagerTool />} />
             <Route path="/queries" element={<Queries />} />
             <Route path="/partner-inbox" element={<PartnerInbox />} />
             <Route path="/reports" element={<Reports />} />

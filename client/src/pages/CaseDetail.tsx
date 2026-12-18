@@ -10,6 +10,7 @@ import { EditClientModal, EditCaseModal } from '../EditModals';
 import { PromoterEditor } from '../Promoters';
 import { FinancialsEditor } from '../Financials';
 import { DocumentTriage } from '../DocumentTriage';
+import { OnePagerData } from '../OnePagerData';
 
 export default function CaseDetail() {
   const { id } = useParams();
@@ -106,7 +107,7 @@ export default function CaseDetail() {
       </div>
 
       <div className="tabs">
-        {[['overview', 'Overview'], ['workflow', `Workflow & Tasks`], ['documents', `Documents (${c.doc_progress}%)`], ['pendencies', `🤝 Pendencies (${c.pendency_count})`], ['queries', `Queries (${c.queries.filter((q) => q.status !== 'resolved').length})`], ['history', 'Audit Trail']].map(([k, l]) => (
+        {[['overview', 'Overview'], ['workflow', `Workflow & Tasks`], ['documents', `Documents (${c.doc_progress}%)`], ['pendencies', `🤝 Pendencies (${c.pendency_count})`], ['queries', `Queries (${c.queries.filter((q) => q.status !== 'resolved').length})`], ['history', 'Audit Trail'], ['onepager', '📄 One Pager']].map(([k, l]) => (
           <div key={k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</div>
         ))}
       </div>
@@ -117,6 +118,7 @@ export default function CaseDetail() {
       {tab === 'pendencies' && <PartnerPendenciesTab c={c} reload={load} />}
       {tab === 'queries' && <Queries c={c} reload={load} />}
       {tab === 'history' && <History c={c} />}
+      {tab === 'onepager' && <OnePagerData client={c.client} caseId={c.id} reload={load} />}
     </div>
   );
 }
@@ -469,7 +471,7 @@ function Documents({ c, reload }: { c: CD; reload: () => Promise<any> }) {
             </button>
           )}
           <button className="btn btn-sm" onClick={() => setLinking(true)} title="Generate a secure link for the client to upload documents themselves">🔗 Client link</button>
-          <button className="btn btn-sm btn-primary" onClick={() => setSorting(true)} title="Upload files or a ZIP — the system sorts them into the right folders">⬆ Upload &amp; auto-sort</button>
+          <button className="btn btn-sm btn-primary" onClick={() => setSorting(true)} title="Upload many files, a folder or a ZIP at once, then assign each to a checklist folder">⬆ Bulk upload</button>
         </div>
       </div>
       {sorting && <DocumentTriage caseId={c.id} docTypes={c.documents.map((d) => d.doc_type)} onClose={() => setSorting(false)} onDone={async () => { setSorting(false); await reload(); }} />}

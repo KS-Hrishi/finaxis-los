@@ -5,7 +5,7 @@ import { useToast } from './Toast';
 // Multi-year financials — the input a real CMA is built from.
 // Rows = financial years; each year is edited in a modal.
 
-const KINDS = ['actual', 'estimate', 'projection'];
+const KINDS = ['audited', 'actual', 'estimate', 'projection'];
 
 const GROUPS: { title: string; fields: [string, string][] }[] = [
   { title: 'Profit & Loss', fields: [
@@ -27,10 +27,21 @@ const GROUPS: { title: string; fields: [string, string][] }[] = [
   ] },
 ];
 
+// Trimmed field set for the One Pager tab: exactly the rows of the document's
+// Key Financial Profile table (growth % is computed, never entered).
+const OP_GROUPS: typeof GROUPS = [
+  { title: 'Key Financial Profile', fields: [
+    ['net_sales', 'Sales / Turnover'], ['pbt', 'Net Profit Before Tax (NPBT)'],
+    ['pat', 'Profit After Tax (PAT)'], ['depreciation', 'Depreciation'],
+    ['interest', 'Interest on Loan'], ['inventory', 'Stock'],
+    ['receivables', 'Sundry Debtors'], ['creditors', 'Sundry Creditors'],
+  ] },
+];
+
 const num = (v: any) => (v === '' || v == null ? null : Number(v));
 const fmt = (v: any) => (v == null ? '—' : Number(v).toLocaleString('en-IN'));
 
-export function FinancialsEditor({ clientId, canEdit = true }: { clientId: number; canEdit?: boolean }) {
+export function FinancialsEditor({ clientId, canEdit = true, variant = 'full' }: { clientId: number; canEdit?: boolean; variant?: 'full' | 'onepager' }) {
   const [data, setData] = useState<any>(null);
   const [editing, setEditing] = useState<any | 'new' | null>(null);
   const { success, error, confirm } = useToast();
@@ -63,11 +74,19 @@ export function FinancialsEditor({ clientId, canEdit = true }: { clientId: numbe
         <div className="table-wrap">
           <table className="data">
             <thead>
-              <tr>
-                <th>FY</th><th>Type</th><th className="num">Net Sales</th><th className="num">EBITDA</th>
-                <th className="num">PAT</th><th className="num">TCA</th><th className="num">WC Gap</th>
-                <th className="num">Cur. Ratio</th>{canEdit && <th></th>}
-              </tr>
+              {variant === 'onepager' ? (
+                <tr>
+                  <th>FY</th><th>Type</th><th className="num">Sales</th><th className="num">NPBT</th>
+                  <th className="num">PAT</th><th className="num">Stock</th><th className="num">Debtors</th>
+                  <th className="num">Creditors</th>{canEdit && <th></th>}
+                </tr>
+              ) : (
+                <tr>
+                  <th>FY</th><th>Type</th><th className="num">Net Sales</th><th className="num">EBITDA</th>
+                  <th className="num">PAT</th><th className="num">TCA</th><th className="num">WC Gap</th>
+                  <th className="num">Cur. Ratio</th>{canEdit && <th></th>}
+                </tr>
+              )}
             </thead>
             <tbody>
               {cma.years.map((y: any, i: number) => (
@@ -75,11 +94,23 @@ export function FinancialsEditor({ clientId, canEdit = true }: { clientId: numbe
                   <td style={{ fontWeight: 600 }}>{y.fy}</td>
                   <td><span className="pill">{y.kind}</span></td>
                   <td className="num">{fmt(y.net_sales)}{y.sales_growth_pct != null && <span className="faint" style={{ fontSize: 11 }}> ({y.sales_growth_pct > 0 ? '+' : ''}{y.sales_growth_pct}%)</span>}</td>
-                  <td className="num">{fmt(y.ebitda)}</td>
-                  <td className="num">{fmt(y.pat)}</td>
-                  <td className="num">{fmt(y.total_current_assets)}</td>
-                  <td className="num">{fmt(y.working_capital_gap)}</td>
-                  <td className="num">{y.current_ratio ?? '—'}</td>
+                  {variant === 'onepager' ? (
+                    <>
+                      <td className="num">{fmt(y.pbt)}</td>
+                      <td className="num">{fmt(y.pat)}</td>
+                      <td className="num">{fmt(y.inventory)}</td>
+                      <td className="num">{fmt(y.receivables)}</td>
+                      <td className="num">{fmt(y.creditors)}</td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="num">{fmt(y.ebitda)}</td>
+                      <td className="num">{fmt(y.pat)}</td>
+                      <td className="num">{fmt(y.total_current_assets)}</td>
+                      <td className="num">{fmt(y.working_capital_gap)}</td>
+                      <td className="num">{y.current_ratio ?? '—'}</td>
+                    </>
+                  )}
                   {canEdit && (
                     <td className="right nowrap">
                       <button className="btn btn-sm" onClick={() => setEditing(rows[i])}>Edit</button>{' '}
@@ -93,7 +124,7 @@ export function FinancialsEditor({ clientId, canEdit = true }: { clientId: numbe
         </div>
       )}
 
-      {a && (
+      {a && variant !== 'onepager' && (
         <div className="mpbf-box">
           <div className="mpbf-title">MPBF assessment · based on {a.fy}</div>
           <div className="mpbf-grid">
@@ -114,6 +145,7 @@ export function FinancialsEditor({ clientId, canEdit = true }: { clientId: numbe
         <YearModal
           clientId={clientId}
           row={editing === 'new' ? null : editing}
+          variant={variant}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); load(); success('Financials saved'); }}
         />
@@ -122,8 +154,9 @@ export function FinancialsEditor({ clientId, canEdit = true }: { clientId: numbe
   );
 }
 
-function YearModal({ clientId, row, onClose, onSaved }: { clientId: number; row: any | null; onClose: () => void; onSaved: () => void }) {
+function YearModal({ clientId, row, variant = 'full', onClose, onSaved }: { clientId: number; row: any | null; variant?: 'full' | 'onepager'; onClose: () => void; onSaved: () => void }) {
   const isNew = !row;
+  const groups = variant === 'onepager' ? OP_GROUPS : GROUPS;
   const [f, setF] = useState<any>(row ? { ...row } : { fy: '', kind: 'actual' });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -133,7 +166,7 @@ function YearModal({ clientId, row, onClose, onSaved }: { clientId: number; row:
     if (!f.fy?.trim()) { setErr('Financial year is required (e.g. 2024-25)'); return; }
     setSaving(true); setErr('');
     const body: any = { fy: f.fy.trim(), kind: f.kind };
-    for (const g of GROUPS) for (const [k] of g.fields) body[k] = num(f[k]);
+    for (const g of groups) for (const [k] of g.fields) body[k] = num(f[k]);
     try {
       if (isNew) await api.post(`/clients/${clientId}/financials`, body);
       else await api.patch(`/financials/${row.id}`, body);
@@ -164,7 +197,7 @@ function YearModal({ clientId, row, onClose, onSaved }: { clientId: number; row:
             Enter amounts in a consistent unit (₹ lakh is typical for CMA).
           </div>
 
-          {GROUPS.map((g) => (
+          {groups.map((g) => (
             <div key={g.title}>
               <div className="section-title" style={{ marginTop: 14, marginBottom: 6, borderTop: '1px solid var(--border)', paddingTop: 10 }}>{g.title}</div>
               <div className="form-grid">

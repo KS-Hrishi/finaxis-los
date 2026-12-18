@@ -1,4 +1,7 @@
-const BASE = '/api';
+// API base. Defaults to the same-origin Node backend ('/api' via the Vite proxy).
+// Set VITE_API_BASE (e.g. http://localhost:5175/api) in client/.env.local to point the
+// frontend at the ASP.NET Core backend instead. Remove it to switch back to Node.
+const BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api';
 const TOKEN_KEY = 'wc_token';
 
 export const tokenStore = {
