@@ -968,6 +968,68 @@ app.get('/api/connectors', (req, res) => {
   res.json(db.prepare('SELECT id,code,name FROM connectors WHERE active=1 ORDER BY code').all());
 });
 
+// ---- connectors: Admin management (Administration → Connectors) ----
+// Codes are stored trimmed + upper-cased and are unique case-insensitively, so "at024"
+// and "AT024" can never both exist.
+const cleanConnector = (b) => ({
+  code: typeof b.code === 'string' ? b.code.trim().toUpperCase() : undefined,
+  name: typeof b.name === 'string' ? b.name.trim() : undefined,
+});
+const connectorCodeTaken = (code, exceptId = 0) =>
+  !!db.prepare('SELECT id FROM connectors WHERE upper(code)=? AND id<>?').get(code, exceptId);
+const connectorRow = (id) => db.prepare(`SELECT c.id,c.code,c.name,c.active,c.created_at,
+    (SELECT COUNT(*) FROM cases WHERE connector_id=c.id) AS case_count
+  FROM connectors c WHERE c.id=?`).get(id);
+
+app.get('/api/connectors/manage', requirePerm(can.manageUsers), (req, res) => {
+  res.json(db.prepare(`SELECT c.id,c.code,c.name,c.active,c.created_at,
+      (SELECT COUNT(*) FROM cases WHERE connector_id=c.id) AS case_count
+    FROM connectors c ORDER BY c.code`).all());
+});
+
+app.post('/api/connectors', requirePerm(can.manageUsers), (req, res) => {
+  const { code, name } = cleanConnector(req.body || {});
+  if (!code || !name) return res.status(400).json({ error: 'Connector code and name are both required.' });
+  if (code.length > 20 || name.length > 120) return res.status(400).json({ error: 'Code (max 20) or name (max 120) is too long.' });
+  if (connectorCodeTaken(code)) return res.status(409).json({ error: `Connector code ${code} already exists.` });
+  const info = db.prepare('INSERT INTO connectors (code,name,active,created_at) VALUES (?,?,1,?)').run(code, name, nowISO());
+  res.status(201).json(connectorRow(Number(info.lastInsertRowid)));
+});
+
+app.patch('/api/connectors/:id', requirePerm(can.manageUsers), (req, res) => {
+  const id = Number(req.params.id);
+  if (!db.prepare('SELECT id FROM connectors WHERE id=?').get(id)) return res.status(404).json({ error: 'Connector not found' });
+  const b = req.body || {};
+  const { code, name } = cleanConnector(b);
+  const set = {};
+  if (code !== undefined) {
+    if (!code || code.length > 20) return res.status(400).json({ error: 'Connector code is required (max 20 characters).' });
+    if (connectorCodeTaken(code, id)) return res.status(409).json({ error: `Connector code ${code} already exists.` });
+    set.code = code;
+  }
+  if (name !== undefined) {
+    if (!name || name.length > 120) return res.status(400).json({ error: 'Connector name is required (max 120 characters).' });
+    set.name = name;
+  }
+  if (b.active !== undefined) set.active = b.active ? 1 : 0;
+  const fields = Object.keys(set);
+  if (fields.length) db.prepare(`UPDATE connectors SET ${fields.map((f) => `${f}=?`).join(', ')} WHERE id=?`).run(...fields.map((f) => set[f]), id);
+  res.json(connectorRow(id));
+});
+
+// Delete is only for a connector no case has ever used (e.g. one added by mistake).
+// Anything a case references must be deactivated instead, so the case keeps its credit.
+app.delete('/api/connectors/:id', requirePerm(can.manageUsers), (req, res) => {
+  const id = Number(req.params.id);
+  const row = connectorRow(id);
+  if (!row) return res.status(404).json({ error: 'Connector not found' });
+  if (row.case_count > 0) {
+    return res.status(409).json({ error: `${row.code} is recorded on ${row.case_count} case(s) — deactivate it instead of deleting.` });
+  }
+  db.prepare('DELETE FROM connectors WHERE id=?').run(id);
+  res.json({ ok: true });
+});
+
 // ---- internal: partners + sharing ----
 app.get('/api/partners', (req, res) => {
   res.json(db.prepare('SELECT id,name,active FROM partners WHERE active=1 ORDER BY name').all());

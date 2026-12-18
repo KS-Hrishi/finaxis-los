@@ -147,7 +147,17 @@ export function EditCaseModal({ c, users, onClose, onSaved }: { c: CaseDetail; u
   });
   // Code and name are two views of one connector — either select writes the same id.
   const [connectors, setConnectors] = useState<Connector[]>([]);
-  useEffect(() => { api.get<Connector[]>('/connectors').then(setConnectors).catch(() => setConnectors([])); }, []);
+  useEffect(() => {
+    api.get<Connector[]>('/connectors').then((list) => {
+      // The picker lists ACTIVE connectors only. If this case carries one that has since
+      // been deactivated, keep it selectable so the form shows it instead of a blank.
+      const cur = (c as any).connector_id;
+      if (cur && !list.some((x) => x.id === cur) && (c as any).connector_code) {
+        list = [...list, { id: cur, code: (c as any).connector_code, name: `${(c as any).connector_name} (inactive)` }];
+      }
+      setConnectors(list);
+    }).catch(() => setConnectors([]));
+  }, []);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));

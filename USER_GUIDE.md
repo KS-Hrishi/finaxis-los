@@ -162,6 +162,7 @@ automatically — nobody sets it manually.**
 
 ### If you're Admin (Hrishikesh)
 - **User Management** → add staff, reset passwords, deactivate leavers.
+- **Connectors** → keep the list of sourcing connectors (code + name) up to date.
 - Deleting cases/clients (only you can).
 
 ---
@@ -242,6 +243,16 @@ any time (⬇ Open) — re-importing the same file later won't create duplicates
 
 ### 👤 User Management *(Admin only)*
 Add/edit staff, assign roles, reset passwords, activate/deactivate.
+
+### 🔗 Connectors *(Admin only)*
+The list behind the **Connector Code / Connector Name** dropdowns on New Case and Edit Case —
+who sourced the case (`AT001`… for agents, `FIN01` for in-house).
+- **+ Add Connector** — give it a code and a name. Codes are saved in capitals and must be unique.
+- **Edit** — fix a spelling or change a code; every case already tagged with it follows automatically.
+- **Deactivate** — the connector disappears from the dropdowns for new cases, but old cases keep
+  showing it. Use this when an agent stops working with us. **Activate** brings it back.
+- **Delete** — only for a connector that no case uses (e.g. one added by mistake). If any case
+  uses it the button is greyed out — deactivate it instead.
 
 ---
 

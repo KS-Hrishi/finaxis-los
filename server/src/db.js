@@ -579,9 +579,10 @@ export function initSchema() {
   // optional, and deleting a connector must never take a case with it.
   addColumn('cases', 'connector_id', 'connector_id INTEGER');
 
-  // The firm's connector codes, as supplied Dec 2026. DO NOTHING on conflict, so a name
-  // corrected later in the app is never overwritten on the next boot; new codes added
-  // to this list still appear. Deactivate rather than delete - old cases reference them.
+  // The firm's connector codes, as supplied Dec 2026 - a ONE-TIME starting list. It seeds
+  // only while the table is empty: the list is managed in the app now (Administration →
+  // Connectors), so re-seeding on every boot would resurrect a connector an Admin deleted
+  // or re-coded. Add new connectors in the app, not here.
   const CONNECTORS = [
     ['AT001', 'OM/Siddhesh'], ['AT002', 'Rajiv Tiwari'], ['AT003', 'JagdishSingh Bhati'],
     ['AT004', 'Manish Pandey'], ['AT005', 'OM'], ['AT006', 'OM/Ashish'],
@@ -594,7 +595,9 @@ export function initSchema() {
   ];
   const insConnector = db.prepare(`INSERT INTO connectors (code,name,active,created_at) VALUES (?,?,1,?)
                                    ON CONFLICT(code) DO NOTHING`);
-  for (const [code, name] of CONNECTORS) insConnector.run(code, name, new Date().toISOString());
+  if (db.prepare('SELECT COUNT(*) n FROM connectors').get().n === 0) {
+    for (const [code, name] of CONNECTORS) insConnector.run(code, name, new Date().toISOString());
+  }
 
   // Seed the first connector partner so the "Share with partner" picker has something.
   const hasGrowth = db.prepare('SELECT id FROM partners WHERE name = ?').get('Growth Financial Services');

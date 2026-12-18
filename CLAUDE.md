@@ -151,16 +151,24 @@ with `FOREIGN KEY constraint failed` (HTTP 500) — the only cure was `seed`, wh
 A fresh clone now works immediately; add a stage to `stages.js` and the mirror follows on restart.
 
 **Connectors** (`connectors` table, `cases.connector_id`) — who *sourced* the case, by the firm's
-own code: `AT001`–`AT023` for individual agents, `FIN01` = in-house. The 24 rows are seeded
-idempotently in `db.js` (`ON CONFLICT(code) DO NOTHING`, so a name corrected in the DB is never
-overwritten on the next boot; adding to that array adds new ones). Picked in the New Case and Edit
+own code: `AT001`–`AT023` for individual agents, `FIN01` = in-house. Picked in the New Case and Edit
 Case modals via **two linked dropdowns** — Connector Code and Connector Name are two views of the
 same `connector_id`, so either select sets both; `enrichCase()` adds `connector_code`/`connector_name`
-to every case payload. Optional, since older cases have none. `GET /api/connectors` lists active ones.
+to every case payload. Optional, since older cases have none.
+**Managed in the app: Administration → Connectors** (`pages/Connectors.tsx`, route
+`/admin/connectors`, Admin only — `manageUsers` on the nav item, the route AND the API): add, edit
+code/name, deactivate/reactivate, delete. Endpoints: `GET /api/connectors` (active only — the
+picker, any staff), `GET /api/connectors/manage`, `POST /api/connectors`,
+`PATCH`/`DELETE /api/connectors/:id`. Codes are stored trimmed + upper-cased and unique
+case-insensitively. **Delete is refused (409) while any case references the connector** —
+deactivate instead; an inactive connector leaves the pickers but still resolves on its cases, and
+Edit Case re-adds it to the dropdown marked "(inactive)" so the form never shows a blank.
+⚠️ The 24-row list in `db.js` is a **first-run seed only** (runs while the table is empty). It used
+to re-insert missing codes on every boot, which would have resurrected anything an Admin deleted or
+re-coded — don't make it unconditional again, and add new connectors in the app, not in that array.
 ⚠️ **A connector is NOT a `partners` row.** Partners are firms with portal logins and case shares;
 a connector is a sourcing credit with no login and no visibility of anything. Selecting a connector
-deliberately does **not** share the case — keep those separate. Deactivate (`active=0`) rather than
-delete, so existing cases keep their credit; there is no admin UI for the list yet.
+deliberately does **not** share the case — keep those separate.
 
 **Traffic lights** — computed, never stored. Precedence:
 `🟣 approval > 🔴 critical (>72h over) > 🟠 delayed > 🟡 due today > 🔵/⚫ waiting > 🟢 on time`.
