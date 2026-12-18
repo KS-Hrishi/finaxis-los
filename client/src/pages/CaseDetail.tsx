@@ -341,6 +341,8 @@ function Overview({ c, reload }: { c: CD; reload: () => Promise<any> }) {
               <Info k="Sanctioned" v={inr(c.sanctioned_amount)} />
               <Info k="Disbursed" v={inr(c.disbursed_amount)} />
               <Info k="Fee Status" v={c.fee_status} />
+              {/* who sourced the case — code and name together, since staff use both */}
+              <Info k="Connector" v={c.connector_code ? `${c.connector_code} — ${c.connector_name}` : null} />
             </div>
             <PromoterEditor clientId={cl.id} promoters={c.promoters} canEdit={c.caps.edit} reload={reload} />
           </div>

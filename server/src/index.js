@@ -63,6 +63,7 @@ const nowISO = () => new Date().toISOString();
 function enrichCase(c) {
   const stage = stageBySeq[c.current_stage_seq] || {};
   const light = computeLight(c);
+  const connector = connectorOf(c.connector_id);
   return {
     ...c,
     stage_name: stage.name,
@@ -73,6 +74,8 @@ function enrichCase(c) {
     days_in_stage: daysInStage(c),
     age_days: caseAge(c),
     progress_pct: Math.round((c.current_stage_seq / MAX_SEQ) * 100),
+    connector_code: connector?.code || null,
+    connector_name: connector?.name || null,
   };
 }
 
@@ -80,6 +83,13 @@ const userName = (id) => {
   if (!id) return null;
   const u = db.prepare('SELECT name FROM users WHERE id=?').get(id);
   return u ? u.name : null;
+};
+
+// The connector that sourced a case. Looked up per case like userName() — the list is
+// ~24 rows and a page shows a handful of cases, so this is not worth caching.
+const connectorOf = (id) => {
+  if (!id) return null;
+  return db.prepare('SELECT id,code,name FROM connectors WHERE id=?').get(id) || null;
 };
 
 // Remove every uploaded file belonging to a case from disk (before its DB rows go).
@@ -470,7 +480,7 @@ app.patch('/api/cases/:id', (req, res) => {
     'bank', 'rm_id', 'ca_id', 'credit_mgr_id', 'urgency', 'next_action', 'remarks', 'fee_status',
     'risk_grade', 'sanctioned_amount', 'sanction_date', 'disbursed_amount', 'disbursed_date',
     'product', 'amount_sought', 'fund_based', 'non_fund_based', 'purpose', 'source',
-    'fee_amount', 'fee_received',
+    'fee_amount', 'fee_received', 'connector_id',
   ];
   const fields = Object.keys(req.body || {}).filter((k) => allowed.includes(k));
   if (fields.length) {
@@ -499,10 +509,10 @@ app.post('/api/cases', (req, res) => {
   const code = `WC-2026-${String(maxN + 1).padStart(4, '0')}`;
   const stage = stageBySeq[1];
   const enteredAt = new Date();
-  const info = db.prepare(`INSERT INTO cases (code,client_id,product,amount_sought,purpose,urgency,source,rm_id,ca_id,credit_mgr_id,bank,current_stage_seq,stage_entered_at,sla_due,next_action,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const info = db.prepare(`INSERT INTO cases (code,client_id,product,amount_sought,purpose,urgency,source,connector_id,rm_id,ca_id,credit_mgr_id,bank,current_stage_seq,stage_entered_at,sla_due,next_action,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     code, clientId, b.product || 'CC', b.amount_sought, b.purpose || 'Working capital', b.urgency || 'Standard',
-    b.source || 'Referral', b.rm_id || null, b.ca_id || null, b.credit_mgr_id || null, b.bank || null,
+    b.source || 'Referral', b.connector_id || null, b.rm_id || null, b.ca_id || null, b.credit_mgr_id || null, b.bank || null,
     1, enteredAt.toISOString(), new Date(enteredAt.getTime() + stage.slaHours * 3600 * 1000).toISOString(),
     'Assign RM', nowISO());
   const id = Number(info.lastInsertRowid);
@@ -950,6 +960,13 @@ const emailPartnerOnSubmit = (pendency) => {
     }
   } catch { /* email must never block the upload */ }
 };
+
+// ---- connectors (who sourced the case) ----
+// Read-only list for the New/Edit Case pickers. Inactive ones are hidden from the
+// picker but still resolve on existing cases, so history never loses its credit.
+app.get('/api/connectors', (req, res) => {
+  res.json(db.prepare('SELECT id,code,name FROM connectors WHERE active=1 ORDER BY code').all());
+});
 
 // ---- internal: partners + sharing ----
 app.get('/api/partners', (req, res) => {

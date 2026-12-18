@@ -268,6 +268,21 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, read);
 CREATE INDEX IF NOT EXISTS idx_notif_dedupe ON notifications(dedupe_key, created_at);
 
+-- ===== Connectors (who sourced the case) =====
+-- The individual agent or channel a case came in through, identified by the firm's
+-- own code (AT001..., FIN01 = sourced in-house). Recorded on the case for reporting.
+--
+-- NOT the same thing as the partners table below: a connector is a sourcing credit,
+-- carries no login, and grants no visibility of anything. Keep them separate - giving
+-- a connector portal access has to stay a deliberate, separate act.
+CREATE TABLE IF NOT EXISTS connectors (
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  active INTEGER DEFAULT 1,
+  created_at TEXT
+);
+
 -- ===== Connector partners (e.g. Growth Financial Services) =====
 -- External firms that route cases to banks. They log in with a Partner role and
 -- can ONLY see pendencies for cases explicitly shared with them.
@@ -554,6 +569,27 @@ export function initSchema() {
                                  name=excluded.name, phase=excluded.phase, owner_role=excluded.owner_role,
                                  sla_hours=excluded.sla_hours, wait=excluded.wait, approval=excluded.approval`);
   for (const s of STAGES) insStage.run(s.seq, s.name, s.phase, s.ownerRole, s.slaHours, s.wait, s.approval ? 1 : 0);
+
+  // Which connector sourced the case. Plain INTEGER (like bureau_reports.promoter_id):
+  // optional, and deleting a connector must never take a case with it.
+  addColumn('cases', 'connector_id', 'connector_id INTEGER');
+
+  // The firm's connector codes, as supplied Dec 2026. DO NOTHING on conflict, so a name
+  // corrected later in the app is never overwritten on the next boot; new codes added
+  // to this list still appear. Deactivate rather than delete - old cases reference them.
+  const CONNECTORS = [
+    ['AT001', 'OM/Siddhesh'], ['AT002', 'Rajiv Tiwari'], ['AT003', 'JagdishSingh Bhati'],
+    ['AT004', 'Manish Pandey'], ['AT005', 'OM'], ['AT006', 'OM/Ashish'],
+    ['AT007', 'Sidhu Yadav'], ['AT008', 'Dhaval'], ['AT009', 'Satyaprakash D'],
+    ['AT010', 'Sambhu'], ['AT011', 'Amit Mishra'], ['AT012', 'Mayank'],
+    ['AT013', 'Shrijit Debnath'], ['AT014', 'Deepak Choudhary'], ['AT015', 'Abhijeet Deshpande'],
+    ['AT016', 'Ulas'], ['AT017', 'Shetty'], ['AT018', 'Shrikant'],
+    ['AT019', 'Shefali'], ['AT020', 'Sabresh/Vibrant'], ['AT021', 'Dharmendra Mourya'],
+    ['AT022', 'sandip/ulas'], ['AT023', 'Rahul Tiwari'], ['FIN01', 'FinAxis'],
+  ];
+  const insConnector = db.prepare(`INSERT INTO connectors (code,name,active,created_at) VALUES (?,?,1,?)
+                                   ON CONFLICT(code) DO NOTHING`);
+  for (const [code, name] of CONNECTORS) insConnector.run(code, name, new Date().toISOString());
 
   // Seed the first connector partner so the "Share with partner" picker has something.
   const hasGrowth = db.prepare('SELECT id FROM partners WHERE name = ?').get('Growth Financial Services');

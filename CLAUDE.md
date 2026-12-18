@@ -117,7 +117,7 @@ is why `db.js` imports `./config.js` itself (the CLI scripts don't load `.env` o
 silently read a different folder from the server). Boot **exits 1** if the folder is unwritable.
 ⚠️ `DATA_DIR` must be a local disk: SQLite over SMB or inside a synced folder (OneDrive) corrupts
 WAL. A NAS is `BACKUP_DIR`, never this.
-Tables: `users, stages, clients, promoters, cases, stage_history, documents, queries, tasks,
+Tables: `users, stages, connectors, clients, promoters, cases, stage_history, documents, queries, tasks,
 notifications, financials, document_files`.
 
 **Documents hold MANY files.** A checklist row (`documents`) is one required item; each uploaded
@@ -149,6 +149,18 @@ stages` anywhere). `db.js` upserts all 39 rows on **every boot** (`ON CONFLICT(s
 `seed.js` filled it, so a brand-new database had **zero** stage rows and every case creation died
 with `FOREIGN KEY constraint failed` (HTTP 500) — the only cure was `seed`, which wipes everything.
 A fresh clone now works immediately; add a stage to `stages.js` and the mirror follows on restart.
+
+**Connectors** (`connectors` table, `cases.connector_id`) — who *sourced* the case, by the firm's
+own code: `AT001`–`AT023` for individual agents, `FIN01` = in-house. The 24 rows are seeded
+idempotently in `db.js` (`ON CONFLICT(code) DO NOTHING`, so a name corrected in the DB is never
+overwritten on the next boot; adding to that array adds new ones). Picked in the New Case and Edit
+Case modals via **two linked dropdowns** — Connector Code and Connector Name are two views of the
+same `connector_id`, so either select sets both; `enrichCase()` adds `connector_code`/`connector_name`
+to every case payload. Optional, since older cases have none. `GET /api/connectors` lists active ones.
+⚠️ **A connector is NOT a `partners` row.** Partners are firms with portal logins and case shares;
+a connector is a sourcing credit with no login and no visibility of anything. Selecting a connector
+deliberately does **not** share the case — keep those separate. Deactivate (`active=0`) rather than
+delete, so existing cases keep their credit; there is no admin UI for the list yet.
 
 **Traffic lights** — computed, never stored. Precedence:
 `🟣 approval > 🔴 critical (>72h over) > 🟠 delayed > 🟡 due today > 🔵/⚫ waiting > 🟢 on time`.

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, inr } from '../api';
-import { CaseRow, User } from '../types';
+import { CaseRow, Connector, User } from '../types';
 import { Light, Pill, Spinner } from '../components';
 import { useStore } from '../store';
 import { useAuth } from '../auth';
@@ -110,11 +110,17 @@ function NewCaseModal({ users, onClose, onCreated }: { users: User[]; onClose: (
   const rms = users.filter((u) => (u.roles || []).includes('RM'));
   const cas = users.filter((u) => (u.roles || []).includes('CA'));
 
+  // Code and name are two views of ONE connector, so either dropdown sets the same id.
+  // Staff who know the code pick the code; everyone else picks the name.
+  const [connectors, setConnectors] = useState<Connector[]>([]);
+  useEffect(() => { api.get<Connector[]>('/connectors').then(setConnectors).catch(() => setConnectors([])); }, []);
+  const byName = [...connectors].sort((a, b) => a.name.localeCompare(b.name));
+
   const submit = async () => {
     if (!form.client_name || !form.amount_sought) { setErr('Client name and loan amount are required'); return; }
     setSaving(true);
     try {
-      const c = await api.post<any>('/cases', { ...form, amount_sought: Number(form.amount_sought), turnover: form.turnover ? Number(form.turnover) : null, promoter_cibil: form.promoter_cibil ? Number(form.promoter_cibil) : null, rm_id: form.rm_id ? Number(form.rm_id) : null, ca_id: form.ca_id ? Number(form.ca_id) : null });
+      const c = await api.post<any>('/cases', { ...form, amount_sought: Number(form.amount_sought), turnover: form.turnover ? Number(form.turnover) : null, promoter_cibil: form.promoter_cibil ? Number(form.promoter_cibil) : null, rm_id: form.rm_id ? Number(form.rm_id) : null, ca_id: form.ca_id ? Number(form.ca_id) : null, connector_id: form.connector_id ? Number(form.connector_id) : null });
       onCreated(c.id);
     } catch (e: any) { setErr(e.message); setSaving(false); } 
   };
@@ -137,6 +143,22 @@ function NewCaseModal({ users, onClose, onCreated }: { users: User[]; onClose: (
           <div className="form-grid">
             <div className="form-row"><label>Urgency</label><select value={form.urgency} onChange={(e) => set('urgency', e.target.value)}><option>Standard</option><option>Priority</option><option>Critical</option></select></div>
             <div className="form-row"><label>Lead Source</label><select value={form.source} onChange={(e) => set('source', e.target.value)}><option>Referral</option><option>Digital</option><option>DSA</option><option>Walk-in</option></select></div>
+          </div>
+          <div className="form-grid">
+            <div className="form-row">
+              <label>Connector Code</label>
+              <select value={form.connector_id || ''} onChange={(e) => set('connector_id', e.target.value)}>
+                <option value="">—</option>
+                {connectors.map((c) => <option key={c.id} value={c.id}>{c.code}</option>)}
+              </select>
+            </div>
+            <div className="form-row">
+              <label>Connector Name</label>
+              <select value={form.connector_id || ''} onChange={(e) => set('connector_id', e.target.value)}>
+                <option value="">—</option>
+                {byName.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
           </div>
           <div className="form-grid">
             <div className="form-row"><label>Assign RM</label><select value={form.rm_id || ''} onChange={(e) => set('rm_id', e.target.value)}><option value="">—</option>{rms.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>

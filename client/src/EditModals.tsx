@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from './api';
-import { Client, CaseDetail, User } from './types';
+import { Client, CaseDetail, Connector, User } from './types';
 import { AutofillPanel } from './Autofill';
 
 const CONSTITUTIONS = ['Proprietorship', 'Partnership', 'LLP', 'Pvt Ltd', 'Ltd'];
@@ -17,7 +17,7 @@ const CLIENT_NUMERIC = new Set(['vintage_years', 'turnover', 'ebitda', 'ebitda_m
   'tol_tnw', 'dscr', 'wc_gap', 'mpbf', 'drawing_power', 'promoter_cibil', 'banking_vintage', 'existing_cc_od',
   'cc_od_utilization', 'existing_exposure']);
 const CASE_NUMERIC = new Set(['amount_sought', 'fund_based', 'non_fund_based', 'sanctioned_amount', 'disbursed_amount',
-  'rm_id', 'ca_id', 'credit_mgr_id', 'fee_amount', 'fee_received']);
+  'rm_id', 'ca_id', 'credit_mgr_id', 'fee_amount', 'fee_received', 'connector_id']);
 
 function coerce(form: Record<string, any>, numeric: Set<string>) {
   const out: Record<string, any> = {};
@@ -143,7 +143,11 @@ export function EditCaseModal({ c, users, onClose, onSaved }: { c: CaseDetail; u
     disbursed_amount: c.disbursed_amount ?? '', disbursed_date: (c as any).disbursed_date?.slice(0, 10) ?? '',
     fee_status: c.fee_status ?? '', next_action: c.next_action ?? '', remarks: c.remarks ?? '',
     fee_amount: (c as any).fee_amount ?? '', fee_received: (c as any).fee_received ?? '',
+    connector_id: (c as any).connector_id ?? '',
   });
+  // Code and name are two views of one connector — either select writes the same id.
+  const [connectors, setConnectors] = useState<Connector[]>([]);
+  useEffect(() => { api.get<Connector[]>('/connectors').then(setConnectors).catch(() => setConnectors([])); }, []);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
@@ -185,6 +189,20 @@ export function EditCaseModal({ c, users, onClose, onSaved }: { c: CaseDetail; u
             <Field label="Risk Grade">{S('risk_grade', RISK)}</Field>
           </div>
           <Field label="Purpose">{T('purpose')}</Field>
+          <div className="form-grid">
+            <Field label="Connector Code">
+              <select value={f.connector_id ?? ''} onChange={(e) => set('connector_id', e.target.value)}>
+                <option value="">—</option>
+                {connectors.map((x) => <option key={x.id} value={x.id}>{x.code}</option>)}
+              </select>
+            </Field>
+            <Field label="Connector Name">
+              <select value={f.connector_id ?? ''} onChange={(e) => set('connector_id', e.target.value)}>
+                <option value="">—</option>
+                {[...connectors].sort((a, b) => a.name.localeCompare(b.name)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+            </Field>
+          </div>
 
           <Section title="Assignment" />
           <div className="form-grid">

@@ -20,6 +20,7 @@ export interface CaseRow {
   constitution?: string; industry?: string;
   product: string; amount_sought: number; fund_based: number; non_fund_based: number;
   purpose: string; urgency: string; source: string; bank: string | null;
+  connector_id: number | null; connector_code: string | null; connector_name: string | null;
   current_stage_seq: number; stage_name: string; phase: string; owner_role: string;
   light: string; light_meta: LightMeta; days_in_stage: number; age_days: number; progress_pct: number;
   rm_id: number; ca_id: number; rm_name?: string; ca_name?: string;
@@ -28,6 +29,9 @@ export interface CaseRow {
   fee_status: string; next_action: string; remarks: string;
   created_at: string; closed_at: string | null;
 }
+
+/** Who sourced the case. Identified by the firm's own code (AT001…, FIN01 = in-house). */
+export interface Connector { id: number; code: string; name: string; }
 
 export interface Promoter { id: number; name: string; pan: string; din: string | null; shareholding_pct: number; net_worth: number; cibil: number; guarantor: number; age: number | null; }
 export interface Client {
